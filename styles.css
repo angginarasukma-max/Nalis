@@ -242,6 +242,8 @@ td strong { color: #283248; font-weight: 600; }
 .permanent-delete-button { background: #fff0f2; color: #a93e50; }
 .dialog-form { display: grid; gap: 13px; }
 .dialog-grid { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+.checkbox-option { align-items: center; display: flex; gap: 9px; }
+.checkbox-option input { flex: 0 0 16px; height: 16px; margin: 0; min-height: 0; width: 16px; }
 .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 7px; }
 .toast { background: #263047; border-radius: 9px; bottom: 22px; color: #fff; font-size: 12px; opacity: 0; padding: 11px 15px; pointer-events: none; position: fixed; right: 23px; transform: translateY(8px); transition: .2s ease; z-index: 20; }
 .toast.visible { opacity: 1; transform: translateY(0); }

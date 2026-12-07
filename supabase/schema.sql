@@ -54,9 +54,9 @@ create table if not exists public.debts (
   direction text not null check (direction in ('receivable', 'payable')),
   person_name text not null check (length(trim(person_name)) between 1 and 120),
   principal numeric(18,2) not null check (principal > 0),
-  cash_id uuid not null references public.cash_accounts(id),
-  category_id uuid not null references public.categories(id),
-  transaction_id uuid not null unique references public.cash_transactions(id),
+  cash_id uuid references public.cash_accounts(id),
+  category_id uuid references public.categories(id),
+  transaction_id uuid unique references public.cash_transactions(id),
   occurred_at timestamptz not null default now(),
   note text check (length(note) <= 500),
   created_by uuid not null references auth.users(id),
@@ -67,15 +67,33 @@ create table if not exists public.debts (
 create table if not exists public.debt_payments (
   id uuid primary key default gen_random_uuid(),
   debt_id uuid not null references public.debts(id),
-  cash_id uuid not null references public.cash_accounts(id),
-  category_id uuid not null references public.categories(id),
+  cash_id uuid references public.cash_accounts(id),
+  category_id uuid references public.categories(id),
   amount numeric(18,2) not null check (amount > 0),
-  transaction_id uuid not null unique references public.cash_transactions(id),
+  transaction_id uuid unique references public.cash_transactions(id),
   occurred_at timestamptz not null default now(),
   note text check (length(note) <= 500),
   created_by uuid not null references auth.users(id),
   created_by_name text not null,
   created_at timestamptz not null default now()
+);
+
+alter table public.debts alter column cash_id drop not null;
+alter table public.debts alter column category_id drop not null;
+alter table public.debts alter column transaction_id drop not null;
+alter table public.debts drop constraint if exists debts_cash_link_shape_check;
+alter table public.debts add constraint debts_cash_link_shape_check check (
+  (cash_id is null and category_id is null and transaction_id is null)
+  or (cash_id is not null and category_id is not null and transaction_id is not null)
+);
+
+alter table public.debt_payments alter column cash_id drop not null;
+alter table public.debt_payments alter column category_id drop not null;
+alter table public.debt_payments alter column transaction_id drop not null;
+alter table public.debt_payments drop constraint if exists debt_payments_cash_link_shape_check;
+alter table public.debt_payments add constraint debt_payments_cash_link_shape_check check (
+  (cash_id is null and category_id is null and transaction_id is null)
+  or (cash_id is not null and category_id is not null and transaction_id is not null)
 );
 
 create table if not exists public.cash_import_batches (
@@ -338,15 +356,20 @@ begin
     raise exception 'Catatan maksimal 500 karakter.';
   end if;
 
-  transaction_kind := case when p_direction = 'receivable' then 'expense' else 'income' end;
-  if not exists (select 1 from public.cash_accounts where id = p_cash_id and is_active) then
-    raise exception 'Kas harus aktif.';
+  if (p_cash_id is null) <> (p_category_id is null) then
+    raise exception 'Kas dan kategori harus dipilih bersamaan.';
   end if;
-  select kind into category_kind
-  from public.categories
-  where id = p_category_id and is_active;
-  if not found or category_kind <> transaction_kind then
-    raise exception 'Kategori aktif harus sesuai dengan jenis transaksi.';
+  if p_cash_id is not null then
+    transaction_kind := case when p_direction = 'receivable' then 'expense' else 'income' end;
+    if not exists (select 1 from public.cash_accounts where id = p_cash_id and is_active) then
+      raise exception 'Kas harus aktif.';
+    end if;
+    select kind into category_kind
+    from public.categories
+    where id = p_category_id and is_active;
+    if not found or category_kind <> transaction_kind then
+      raise exception 'Kategori aktif harus sesuai dengan jenis transaksi.';
+    end if;
   end if;
 
   select coalesce(nullif(trim(full_name), ''), 'Pengguna')
@@ -357,17 +380,19 @@ begin
     raise exception 'Profil pencatat tidak ditemukan.';
   end if;
 
-  transaction_note := left(
-    case when p_direction = 'receivable' then 'Piutang kepada ' else 'Utang dari ' end
-    || trim(p_person_name)
-    || case when coalesce(trim(p_note), '') = '' then '' else ': ' || trim(p_note) end,
-    500
-  );
-  insert into public.cash_transactions
-    (cash_id, category_id, kind, amount, occurred_at, note, created_by)
-  values
-    (p_cash_id, p_category_id, transaction_kind, p_amount, p_occurred_at, transaction_note, auth.uid())
-  returning id into new_transaction_id;
+  if p_cash_id is not null then
+    transaction_note := left(
+      case when p_direction = 'receivable' then 'Piutang kepada ' else 'Utang dari ' end
+      || trim(p_person_name)
+      || case when coalesce(trim(p_note), '') = '' then '' else ': ' || trim(p_note) end,
+      500
+    );
+    insert into public.cash_transactions
+      (cash_id, category_id, kind, amount, occurred_at, note, created_by)
+    values
+      (p_cash_id, p_category_id, transaction_kind, p_amount, p_occurred_at, transaction_note, auth.uid())
+    returning id into new_transaction_id;
+  end if;
 
   insert into public.debts
     (id, direction, person_name, principal, cash_id, category_id, transaction_id,
@@ -437,14 +462,19 @@ begin
   end if;
 
   transaction_kind := case when target_debt.direction = 'receivable' then 'income' else 'expense' end;
-  if not exists (select 1 from public.cash_accounts where id = p_cash_id and is_active) then
-    raise exception 'Kas harus aktif.';
+  if (p_cash_id is null) <> (p_category_id is null) then
+    raise exception 'Kas dan kategori harus dipilih bersamaan.';
   end if;
-  select kind into category_kind
-  from public.categories
-  where id = p_category_id and is_active;
-  if not found or category_kind <> transaction_kind then
-    raise exception 'Kategori aktif harus sesuai dengan jenis transaksi.';
+  if p_cash_id is not null then
+    if not exists (select 1 from public.cash_accounts where id = p_cash_id and is_active) then
+      raise exception 'Kas harus aktif.';
+    end if;
+    select kind into category_kind
+    from public.categories
+    where id = p_category_id and is_active;
+    if not found or category_kind <> transaction_kind then
+      raise exception 'Kategori aktif harus sesuai dengan jenis transaksi.';
+    end if;
   end if;
 
   select coalesce(nullif(trim(full_name), ''), 'Pengguna')
@@ -455,17 +485,19 @@ begin
     raise exception 'Profil pencatat tidak ditemukan.';
   end if;
 
-  transaction_note := left(
-    case when target_debt.direction = 'receivable' then 'Cicilan piutang dari ' else 'Cicilan utang kepada ' end
-    || target_debt.person_name
-    || case when coalesce(trim(p_note), '') = '' then '' else ': ' || trim(p_note) end,
-    500
-  );
-  insert into public.cash_transactions
-    (cash_id, category_id, kind, amount, occurred_at, note, created_by)
-  values
-    (p_cash_id, p_category_id, transaction_kind, p_amount, p_occurred_at, transaction_note, auth.uid())
-  returning id into new_transaction_id;
+  if p_cash_id is not null then
+    transaction_note := left(
+      case when target_debt.direction = 'receivable' then 'Cicilan piutang dari ' else 'Cicilan utang kepada ' end
+      || target_debt.person_name
+      || case when coalesce(trim(p_note), '') = '' then '' else ': ' || trim(p_note) end,
+      500
+    );
+    insert into public.cash_transactions
+      (cash_id, category_id, kind, amount, occurred_at, note, created_by)
+    values
+      (p_cash_id, p_category_id, transaction_kind, p_amount, p_occurred_at, transaction_note, auth.uid())
+    returning id into new_transaction_id;
+  end if;
 
   insert into public.debt_payments
     (id, debt_id, cash_id, category_id, amount, transaction_id, occurred_at,

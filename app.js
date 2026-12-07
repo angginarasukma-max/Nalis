@@ -408,6 +408,17 @@ dialog.addEventListener("click", (event) => {
 });
 
 dialog.addEventListener("change", async (event) => {
+  const cashLinkToggle = event.target.closest("[data-toggle-cash-link]");
+  if (cashLinkToggle) {
+    const form = cashLinkToggle.closest("form");
+    const fields = form.querySelector("[data-cash-link-fields]");
+    fields.classList.toggle("hidden", !cashLinkToggle.checked);
+    fields.querySelectorAll("select").forEach((select) => {
+      select.disabled = !cashLinkToggle.checked;
+      select.required = cashLinkToggle.checked;
+    });
+    return;
+  }
   const fileInput = event.target.closest("[data-cash-import-file]");
   if (fileInput) {
     try {
@@ -827,7 +838,9 @@ function renderDebts() {
           <div><small>Jumlah awal</small><strong>${money(debt.principal)}</strong></div>
           <div><small>Sisa</small><strong>${money(remaining)}</strong></div>
         </div>
-        <p class="debt-meta">${escapeHtml(isReceivable ? "Dipinjamkan" : "Dipinjam")} dari Kas ${escapeHtml(cashName)} · ${escapeHtml(categoryName)}</p>
+          <p class="debt-meta">${debt.transaction_id
+            ? `${escapeHtml(isReceivable ? "Dipinjamkan" : "Dipinjam")} dari Kas ${escapeHtml(cashName)} · ${escapeHtml(categoryName)}`
+            : "Pencatatan saja · tidak memengaruhi saldo kas"}</p>
         ${debt.note ? `<p class="debt-note">${escapeHtml(debt.note)}</p>` : ""}
         <p class="debt-author">Dicatat ${escapeHtml(formatDateTime(debt.created_at))} oleh <strong>${escapeHtml(debt.created_by_name)}</strong></p>
         ${canEdit && remaining > 0
@@ -837,7 +850,9 @@ function renderDebts() {
           <summary>Riwayat pembayaran (${payments.length})</summary>
           <ul>${payments.map((payment) => `<li>
             <div><strong>${money(payment.amount)}</strong><span>${escapeHtml(formatDateTime(payment.occurred_at))}</span></div>
-            <small>${escapeHtml(cashById(payment.cash_id)?.name || "Kas diarsipkan")} · ${escapeHtml(categoryById(payment.category_id)?.name || "Kategori diarsipkan")} · oleh ${escapeHtml(payment.created_by_name)}</small>
+            <small>${payment.transaction_id
+              ? `${escapeHtml(cashById(payment.cash_id)?.name || "Kas diarsipkan")} · ${escapeHtml(categoryById(payment.category_id)?.name || "Kategori diarsipkan")}`
+              : "Pencatatan saja · tidak memengaruhi saldo kas"} · oleh ${escapeHtml(payment.created_by_name)}</small>
             ${payment.note ? `<small>${escapeHtml(payment.note)}</small>` : ""}
           </li>`).join("")}</ul>
         </details>` : ""}
@@ -1149,8 +1164,7 @@ function transactionTable(rows, editable, wrap = false, options = {}) {
       state.debtPayments.some((payment) => payment.transaction_id === row.id);
     const rowActions = debtLinked
       ? '<small class="muted">Kelola di Utang Piutang</small>'
-      : `${!transfer ? `<button class="icon-button" data-action="edit-transaction" data-id="${row.id}">Ubah</button>` : ""}
-        <button class="icon-button" data-action="void-transaction" data-id="${row.id}">Batalkan</button>`;
+      : `${!transfer ? `<button class="icon-button" data-action="edit-transaction" data-id="${row.id}">Ubah</button>` : ""}`;
     const rowInteractive = editable && rowPopup;
     const rowKindClass = transfer ? "transfer" : row.kind;
     return `<tr class="transaction-row-${rowKindClass}${rowInteractive ? " transaction-row-clickable" : ""}"
@@ -1185,11 +1199,10 @@ function openTransactionActionsDialog(id) {
       : row.kind === "transfer_in" ? "Transfer masuk" : "Transfer keluar";
   const actions = debtLinked
     ? '<p class="transaction-action-note">Transaksi ini terhubung ke utang/piutang. Kelola melalui menu Utang Piutang.</p>'
-    : `<p class="transaction-action-note">Batalkan menyimpan jejak audit. Hapus permanen tidak dapat dipulihkan${transfer ? " dan menghapus kedua sisi transfer" : ""}.</p>
+    : `<p class="transaction-action-note">Hapus permanen tidak dapat dipulihkan${transfer ? " dan menghapus kedua sisi transfer" : ""}.</p>
       <div class="transaction-action-buttons">
         ${!transfer ? `<button class="button outline" type="button" data-dialog-action="edit-transaction" data-id="${row.id}">Ubah</button>` : ""}
-        <button class="button danger" type="button" data-dialog-action="void-transaction" data-id="${row.id}">Batalkan</button>
-      <button class="button danger permanent-delete-button" type="button" data-dialog-action="delete-transaction" data-id="${row.id}">Hapus permanen</button>
+        <button class="button danger permanent-delete-button" type="button" data-dialog-action="delete-transaction" data-id="${row.id}">Hapus permanen</button>
       </div>`;
   dialogContent.innerHTML = `
     <div class="dialog-content">
@@ -1233,28 +1246,22 @@ function openTransactionDialog(mode, id) {
 function openDebtDialog(direction) {
   if (!canWrite()) return notify("Akun ini tidak memiliki izin mencatat utang/piutang.", true);
   const activeCashes = state.cashes.filter((cash) => cash.is_active);
-  if (!activeCashes.length) return notify("Tambahkan kas aktif terlebih dahulu.", true);
   const categoryKind = direction === "receivable" ? "expense" : "income";
   const activeCategories = state.categories.filter((category) => category.is_active && category.kind === categoryKind);
-  if (!activeCategories.length) {
-    return notify(`Tambahkan kategori kas ${categoryKind === "expense" ? "keluar" : "masuk"} terlebih dahulu.`, true);
-  }
   const isReceivable = direction === "receivable";
   const title = isReceivable ? "Catat piutang baru" : "Catat utang baru";
-  const transactionKind = isReceivable ? "pengeluaran" : "pemasukan";
   dialogContent.innerHTML = `
     <div class="dialog-content">
-      ${dialogHeader(title, `Pokok pinjaman dicatat sebagai ${transactionKind}. Pilih kas dan kategori yang digunakan.`)}
+      ${dialogHeader(title, "Catat saja, atau pilih untuk menghubungkan pokok pinjaman ke mutasi kas.")}
       <form class="dialog-form" data-form="debt" data-direction="${direction}">
         <label>Nama orang<input name="person_name" maxlength="120" autocomplete="off" required /></label>
-        <div class="dialog-grid">
-          <label>Jumlah (Rp)<input name="amount" type="text" inputmode="numeric" autocomplete="off" data-currency-input required /></label>
-          <label>Kas<select name="cash_id" required>${options(activeCashes, state.selectedCashId, "Pilih kas")}</select></label>
+        <label>Jumlah (Rp)<input name="amount" type="text" inputmode="numeric" autocomplete="off" data-currency-input required /></label>
+        <label class="checkbox-option"><input name="link_to_cash" type="checkbox" data-toggle-cash-link /> Hubungkan pokok ke kas</label>
+        <div class="dialog-grid hidden" data-cash-link-fields>
+          <label>Kas<select name="cash_id" disabled>${options(activeCashes, state.selectedCashId, "Pilih kas")}</select></label>
+          <label>Kategori<select name="category_id" disabled>${options(activeCategories, "", "Pilih kategori")}</select></label>
         </div>
-        <div class="dialog-grid">
-          <label>Kategori<select name="category_id" required>${options(activeCategories, "", "Pilih kategori")}</select></label>
-          <label>Tanggal &amp; jam<input name="occurred_at" type="datetime-local" value="${localDateTime(new Date())}" required /></label>
-        </div>
+        <label>Tanggal &amp; jam<input name="occurred_at" type="datetime-local" value="${localDateTime(new Date())}" required /></label>
         <label>Catatan (opsional)<textarea name="note" maxlength="500"></textarea></label>
         <div class="dialog-actions"><button class="button outline" type="button" data-close-dialog>Batal</button><button class="button primary" type="submit">Simpan ${isReceivable ? "piutang" : "utang"}</button></div>
       </form>
@@ -1269,26 +1276,20 @@ function openDebtPaymentDialog(id) {
   const remaining = debtRemaining(debt);
   if (remaining <= 0) return notify("Utang/piutang ini sudah lunas.", true);
   const activeCashes = state.cashes.filter((cash) => cash.is_active);
-  if (!activeCashes.length) return notify("Tambahkan kas aktif terlebih dahulu.", true);
   const categoryKind = debt.direction === "receivable" ? "income" : "expense";
   const activeCategories = state.categories.filter((category) => category.is_active && category.kind === categoryKind);
-  if (!activeCategories.length) {
-    return notify(`Tambahkan kategori kas ${categoryKind === "expense" ? "keluar" : "masuk"} terlebih dahulu.`, true);
-  }
   const action = debt.direction === "receivable" ? "Terima cicilan" : "Bayar cicilan";
-  const transactionKind = categoryKind === "income" ? "pemasukan" : "pengeluaran";
   dialogContent.innerHTML = `
     <div class="dialog-content">
-      ${dialogHeader(action, `Sisa ${money(remaining)}. Pembayaran dicatat sebagai ${transactionKind}; pilih kas dan kategori.`)}
+      ${dialogHeader(action, `Sisa ${money(remaining)}. Pembayaran dapat dicatat saja atau dihubungkan ke mutasi kas.`)}
       <form class="dialog-form" data-form="debt-payment" data-id="${debt.id}">
-        <div class="dialog-grid">
-          <label>Jumlah cicilan (Rp)<input name="amount" type="text" inputmode="numeric" autocomplete="off" data-currency-input required /></label>
-          <label>Kas<select name="cash_id" required>${options(activeCashes, state.selectedCashId, "Pilih kas")}</select></label>
+        <label>Jumlah cicilan (Rp)<input name="amount" type="text" inputmode="numeric" autocomplete="off" data-currency-input required /></label>
+        <label class="checkbox-option"><input name="link_to_cash" type="checkbox" data-toggle-cash-link /> Hubungkan pembayaran ke kas</label>
+        <div class="dialog-grid hidden" data-cash-link-fields>
+          <label>Kas<select name="cash_id" disabled>${options(activeCashes, state.selectedCashId, "Pilih kas")}</select></label>
+          <label>Kategori<select name="category_id" disabled>${options(activeCategories, "", "Pilih kategori")}</select></label>
         </div>
-        <div class="dialog-grid">
-          <label>Kategori<select name="category_id" required>${options(activeCategories, "", "Pilih kategori")}</select></label>
-          <label>Tanggal &amp; jam<input name="occurred_at" type="datetime-local" value="${localDateTime(new Date())}" required /></label>
-        </div>
+        <label>Tanggal &amp; jam<input name="occurred_at" type="datetime-local" value="${localDateTime(new Date())}" required /></label>
         <label>Catatan (opsional)<textarea name="note" maxlength="500"></textarea></label>
         <div class="dialog-actions"><button class="button outline" type="button" data-close-dialog>Batal</button><button class="button primary" type="submit">${action}</button></div>
       </form>
@@ -1753,37 +1754,45 @@ async function handleDialogSubmit(form) {
     if (form.dataset.form === "debt") {
       const amount = parseCurrencyInput(data.amount);
       const occurredAt = new Date(data.occurred_at);
+      const linkToCash = data.link_to_cash === "on";
       if (!data.person_name.trim() || !Number.isFinite(amount) || amount <= 0 || Number.isNaN(occurredAt.getTime())) {
         throw new Error("Nama orang, jumlah, dan tanggal harus valid.");
+      }
+      if (linkToCash && (!data.cash_id || !data.category_id)) {
+        throw new Error("Pilih kas dan kategori jika pokok ingin dihubungkan ke kas.");
       }
       const { error } = await state.client.rpc("create_debt", {
         p_direction: form.dataset.direction,
         p_person_name: data.person_name.trim(),
         p_amount: amount,
-        p_cash_id: data.cash_id,
-        p_category_id: data.category_id,
+        p_cash_id: linkToCash ? data.cash_id : null,
+        p_category_id: linkToCash ? data.category_id : null,
         p_occurred_at: occurredAt.toISOString(),
         p_note: data.note.trim() || null,
       });
       if (error) throw error;
-      notify(`${form.dataset.direction === "receivable" ? "Piutang" : "Utang"} berhasil dicatat sebagai mutasi kas.`);
+      notify(`${form.dataset.direction === "receivable" ? "Piutang" : "Utang"} berhasil dicatat${linkToCash ? " dan dihubungkan ke kas" : " tanpa memengaruhi kas"}.`);
     }
     if (form.dataset.form === "debt-payment") {
       const amount = parseCurrencyInput(data.amount);
       const occurredAt = new Date(data.occurred_at);
+      const linkToCash = data.link_to_cash === "on";
       if (!Number.isFinite(amount) || amount <= 0 || Number.isNaN(occurredAt.getTime())) {
         throw new Error("Jumlah cicilan dan tanggal harus valid.");
+      }
+      if (linkToCash && (!data.cash_id || !data.category_id)) {
+        throw new Error("Pilih kas dan kategori jika pembayaran ingin dihubungkan ke kas.");
       }
       const { error } = await state.client.rpc("record_debt_payment", {
         p_debt_id: form.dataset.id,
         p_amount: amount,
-        p_cash_id: data.cash_id,
-        p_category_id: data.category_id,
+        p_cash_id: linkToCash ? data.cash_id : null,
+        p_category_id: linkToCash ? data.category_id : null,
         p_occurred_at: occurredAt.toISOString(),
         p_note: data.note.trim() || null,
       });
       if (error) throw error;
-      notify("Pembayaran cicilan berhasil dicatat sebagai mutasi kas.");
+      notify(`Pembayaran cicilan berhasil dicatat${linkToCash ? " dan dihubungkan ke kas" : " tanpa memengaruhi kas"}.`);
     }
     if (form.dataset.form === "cash-import") {
       const pending = state.pendingCashImport;

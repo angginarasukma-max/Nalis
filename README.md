@@ -13,11 +13,11 @@ Aplikasi buku kas berbasis web statis. Frontend dapat di-host di GitHub Pages; a
 - Di ponsel, tabel transaksi tetap satu baris per transaksi tanpa geser horizontal; tanggal dan jam ditumpuk, kolom jenis disembunyikan, warna baris membedakan masuk/keluar/transfer, dan buku kas terpilih menampilkan saldo berjalan di bawah nominal.
 - Kategori pemasukan dan pengeluaran yang bisa dikelola admin, termasuk impor beberapa nama sekaligus dengan satu baris per kategori. Kategori yang digunakan dapat dihapus setelah catatan terkait dipindahkan ke kategori aktif sejenis.
 - Impor riwayat kas dari satu sheet Excel `.xlsx` ke kas yang sedang dibuka; pemeriksaan duplikasi mencegah sheet identik diimpor dua kali ke kas yang sama.
-- Utang dan piutang dengan pencatatan pokok serta cicilan ke mutasi kas; setiap pencatatan meminta kas dan kategori yang sesuai, dan mencatat pengguna yang membuatnya. Piutang menjadi kas keluar dan pelunasannya kas masuk; utang menjadi kas masuk dan pembayarannya kas keluar.
+- Utang dan piutang dapat dicatat mandiri tanpa memengaruhi saldo kas. Pokok dan setiap cicilan dapat dihubungkan secara terpisah ke kas; jika dihubungkan, kas dan kategori yang sesuai wajib dipilih.
 - Pencatatan transaksi dengan waktu lokal saat ini sebagai nilai awal.
 - Nominal pada form ditampilkan dengan pemisah ribuan dan dua angka desimal.
 - Transfer antar kas tercatat sebagai transaksi berpasangan; pembatalan transfer membatalkan kedua sisinya.
-- Transaksi biasa dapat dibatalkan dengan jejak audit atau dihapus permanen. Menghapus transfer menghapus kedua sisinya; transaksi utang/piutang dikelola dari menu Utang Piutang.
+- Transaksi biasa dapat diubah atau dihapus permanen. Menghapus transfer menghapus kedua sisinya; transaksi utang/piutang yang terhubung ke kas dikelola dari menu Utang Piutang.
 - Laporan berdasarkan tanggal, kas, dan kategori, beserta grafik dan ekspor Excel/PDF.
 - Bisa dipasang sebagai PWA; shell aplikasi tetap dapat dibuka offline, tetapi data kas dan semua perubahan membutuhkan koneksi Supabase.
 - Sesi login disimpan di browser dan diperbarui otomatis oleh Supabase.
@@ -30,7 +30,7 @@ Aplikasi buku kas berbasis web statis. Frontend dapat di-host di GitHub Pages; a
 
 1. Buat project di Supabase.
 2. Buka **SQL Editor**, lalu jalankan seluruh isi `supabase/schema.sql`.
-   Jika project sudah memakai skema versi sebelumnya, jalankan kembali file ini agar fungsi hapus transaksi/kategori dan aturan pemindahan kategori terbaru tersedia.
+   Jika project sudah memakai skema versi sebelumnya, jalankan kembali file ini agar fungsi terbaru tersedia dan kas, kategori, serta transaksi penghubung untuk pokok/cicilan utang-piutang menjadi opsional.
 3. Di **Authentication → URL Configuration**, masukkan URL GitHub Pages sebagai Site URL setelah situs diterbitkan. Tambahkan URL lokal `http://127.0.0.1:8765/**` dan URL GitHub Pages (misalnya `https://USERNAME.github.io/NAMA-REPOSITORY/**`) ke Redirect URLs. Link konfirmasi pendaftaran kembali ke alamat aplikasi yang sedang dipakai.
 4. Aktifkan konfirmasi email sesuai kebijakan aplikasi. Pendaftaran mandiri tidak mendapat akses data sampai diaktifkan admin.
 5. Untuk membuat admin pertama: daftar akun lewat aplikasi, lalu jalankan perintah berikut di SQL Editor dengan UUID akun dari **Authentication → Users**:
