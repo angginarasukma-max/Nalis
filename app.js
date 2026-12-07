@@ -345,7 +345,8 @@ function requireNetwork() {
 dialog.addEventListener("click", async (event) => {
   const actionButton = event.target.closest("[data-dialog-action]");
   if (actionButton) {
-    const { action, id } = actionButton.dataset;
+    const action = actionButton.dataset.dialogAction;
+    const { id } = actionButton.dataset;
     dialog.close();
     try {
       if (action === "edit-transaction") openTransactionDialog("edit", id);
