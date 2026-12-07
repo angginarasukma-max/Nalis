@@ -10,6 +10,9 @@ const dialog = document.querySelector("#app-dialog");
 const dialogContent = document.querySelector("#dialog-content");
 const toast = document.querySelector("#toast");
 const lastLocationKeyPrefix = "nalis:last-location:";
+const legacyDataCacheKeyPrefix = "nalis:data-cache:";
+const balanceVisibilityKeyPrefix = "nalis:balance-visibility:";
+const externalScriptLoads = new Map();
 const installButtons = [
   document.querySelector("#install-app-auth"),
   document.querySelector("#install-app"),
@@ -43,7 +46,73 @@ const state = {
   pendingCashImport: null,
   charts: [],
   toastTimer: null,
+  sessionLoadId: 0,
+  balanceVisible: false,
 };
+
+function clearStoredCashSnapshots() {
+  try {
+    for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+      const key = window.localStorage.key(index);
+      if (key && key.startsWith(legacyDataCacheKeyPrefix)) window.localStorage.removeItem(key);
+    }
+  } catch (error) {
+    console.warn("Could not remove the old NaLis data cache.", error);
+  }
+}
+
+clearStoredCashSnapshots();
+
+function loadExternalScript(src, globalPath) {
+  const globalValue = globalPath?.split(".").reduce((value, key) => value?.[key], window);
+  if (globalValue) return Promise.resolve(globalValue);
+  if (externalScriptLoads.has(src)) return externalScriptLoads.get(src);
+  const promise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.onload = () => {
+      const loadedValue = globalPath?.split(".").reduce((value, key) => value?.[key], window);
+      if (globalPath && !loadedValue) {
+        externalScriptLoads.delete(src);
+        reject(new Error("Komponen aplikasi tidak berhasil dimuat."));
+        return;
+      }
+      resolve(loadedValue);
+    };
+    script.onerror = () => {
+      externalScriptLoads.delete(src);
+      reject(new Error("Komponen aplikasi gagal dimuat. Periksa koneksi internet, lalu coba lagi."));
+    };
+    document.head.append(script);
+  });
+  externalScriptLoads.set(src, promise);
+  return promise;
+}
+
+function ensureXlsx() {
+  return loadExternalScript(
+    "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
+    "XLSX",
+  );
+}
+
+function ensureChart() {
+  return loadExternalScript(
+    "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js",
+    "Chart",
+  );
+}
+
+async function ensurePdf() {
+  await loadExternalScript(
+    "https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js",
+    "jspdf.jsPDF",
+  );
+  await loadExternalScript(
+    "https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js",
+  );
+}
 
 let deferredInstallPrompt = null;
 window.addEventListener("beforeinstallprompt", (event) => {
@@ -76,18 +145,38 @@ if (config.supabaseUrl && config.supabaseAnonKey) {
       detectSessionInUrl: true,
     },
   });
-  state.client.auth.onAuthStateChange((_event, session) => {
+  state.client.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT") {
+      state.sessionLoadId += 1;
+    }
+    if (event === "TOKEN_REFRESHED" && state.profile?.id === session?.user?.id) {
+      state.session = session;
+      return;
+    }
     window.setTimeout(() => handleSession(session), 0);
-  });
-  state.client.auth.getSession().then(({ data, error }) => {
-    if (error) showAuthMessage(error.message, true);
-    else handleSession(data.session);
   });
 } else {
   showAuthMessage("Isi URL project dan publishable/anon key Supabase di config.js terlebih dahulu.", true);
   document.querySelector("#auth-submit").disabled = true;
   document.querySelector("#auth-mode-toggle").disabled = true;
 }
+
+window.addEventListener("offline", () => {
+  setDataSyncStatus("Tidak ada jaringan internet.", true);
+  if (!state.session) {
+    showAuthMessage(offlineMessage(), true);
+  } else if (!state.profile) {
+    authScreen.classList.add("hidden");
+    appShell.classList.remove("hidden");
+    pageContent.innerHTML = `<div class="card empty-state">${escapeHtml(offlineMessage())}</div>`;
+  }
+});
+
+window.addEventListener("online", () => {
+  if (state.session) handleSession(state.session);
+});
+
+if (!navigator.onLine) showAuthMessage(offlineMessage(), true);
 
 let signupMode = false;
 document.querySelector("#auth-mode-toggle").addEventListener("click", () => {
@@ -103,6 +192,10 @@ document.querySelector("#auth-mode-toggle").addEventListener("click", () => {
 
 authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!navigator.onLine) {
+    showAuthMessage(offlineMessage(), true);
+    return;
+  }
   const form = new FormData(authForm);
   const email = String(form.get("email") || "").trim();
   const password = String(form.get("password") || "");
@@ -128,7 +221,10 @@ authForm.addEventListener("submit", async (event) => {
       showAuthMessage("");
     }
   } catch (error) {
-    showAuthMessage(error.message || "Tidak dapat memproses akun.", true);
+    showAuthMessage(
+      isNetworkUnavailable(error) ? offlineMessage() : error.message || "Tidak dapat memproses akun.",
+      true,
+    );
   } finally {
     button.disabled = false;
   }
@@ -203,6 +299,49 @@ function persistLastLocation() {
   }
 }
 
+function readBalanceVisibility(userId) {
+  try {
+    return window.localStorage.getItem(`${balanceVisibilityKeyPrefix}${userId}`) === "visible";
+  } catch (error) {
+    console.warn("Could not restore the balance visibility setting.", error);
+    return false;
+  }
+}
+
+function persistBalanceVisibility(userId) {
+  try {
+    window.localStorage.setItem(
+      `${balanceVisibilityKeyPrefix}${userId}`,
+      state.balanceVisible ? "visible" : "hidden",
+    );
+    return true;
+  } catch (error) {
+    console.warn("Could not save the balance visibility setting.", error);
+    return false;
+  }
+}
+
+function setDataSyncStatus(message, isError = false) {
+  const status = document.querySelector("#data-sync-status");
+  status.textContent = message;
+  status.classList.toggle("hidden", !message);
+  status.classList.toggle("error", isError);
+}
+
+function offlineMessage() {
+  return "Tidak ada jaringan internet. Hubungkan ke internet lalu coba lagi.";
+}
+
+function isNetworkUnavailable(error) {
+  return !navigator.onLine || (error instanceof TypeError && /fetch|network/i.test(error.message));
+}
+
+function requireNetwork() {
+  if (navigator.onLine) return true;
+  notify("Tidak ada jaringan internet. Perubahan tidak disimpan.", true);
+  return false;
+}
+
 dialog.addEventListener("click", async (event) => {
   const actionButton = event.target.closest("[data-dialog-action]");
   if (actionButton) {
@@ -211,6 +350,7 @@ dialog.addEventListener("click", async (event) => {
     try {
       if (action === "edit-transaction") openTransactionDialog("edit", id);
       if (action === "void-transaction") await voidTransaction(id);
+      if (action === "delete-transaction") await deleteTransaction(id);
     } catch (error) {
       notify(error.message || "Aksi tidak dapat diselesaikan.", true);
     }
@@ -305,6 +445,13 @@ pageContent.addEventListener("click", async (event) => {
       state.cashRowLimit += 30;
       renderCash();
     }
+    if (action === "toggle-cash-balance") {
+      state.balanceVisible = !state.balanceVisible;
+      if (!persistBalanceVisibility(state.session.user.id)) {
+        notify("Pilihan tampil/sembunyi saldo tidak dapat disimpan di perangkat.", true);
+      }
+      renderCash();
+    }
     if (action === "add-income") openTransactionDialog("income");
     if (action === "add-expense") openTransactionDialog("expense");
     if (action === "add-transfer") openTransferDialog();
@@ -316,6 +463,7 @@ pageContent.addEventListener("click", async (event) => {
     if (action === "transaction-row-actions") openTransactionActionsDialog(id);
     if (action === "edit-transaction") openTransactionDialog("edit", id);
     if (action === "void-transaction") await voidTransaction(id);
+    if (action === "delete-transaction") await deleteTransaction(id);
     if (action === "add-cash") openCashDialog();
     if (action === "edit-cash") openCashDialog(id);
     if (action === "toggle-cash") await toggleCash(id);
@@ -323,8 +471,9 @@ pageContent.addEventListener("click", async (event) => {
     if (action === "edit-category") openCategoryDialog(id);
     if (action === "toggle-category") await toggleCategory(id);
     if (action === "invite-user") openInviteDialog();
-    if (action === "export-xlsx") exportReport("xlsx");
-    if (action === "export-pdf") exportReport("pdf");
+    if (action === "export-xlsx") await exportReport("xlsx");
+    if (action === "export-pdf") await exportReport("pdf");
+    if (action === "delete-category") openDeleteCategoryDialog(id);
   } catch (error) {
     notify(error.message || "Aksi tidak dapat diselesaikan.", true);
   }
@@ -346,9 +495,29 @@ pageContent.addEventListener("submit", (event) => {
 });
 
 async function handleSession(session) {
+  const loadId = ++state.sessionLoadId;
+  const previousUserId = state.session?.user?.id;
+  if (previousUserId && previousUserId !== session?.user?.id) {
+    state.profile = null;
+    state.balanceVisible = false;
+    state.cashes = [];
+    state.categories = [];
+    state.transactions = [];
+    state.debts = [];
+    state.debtPayments = [];
+    state.users = [];
+  }
   state.session = session;
+  if (session && !navigator.onLine) {
+    authScreen.classList.add("hidden");
+    appShell.classList.remove("hidden");
+    setDataSyncStatus("Tidak ada jaringan internet.", true);
+    if (!state.profile) pageContent.innerHTML = `<div class="card empty-state">${escapeHtml(offlineMessage())}</div>`;
+    return;
+  }
   if (!session) {
     state.profile = null;
+    state.balanceVisible = false;
     state.selectedCashId = null;
     state.cashMonth = null;
     state.cashes = [];
@@ -360,11 +529,13 @@ async function handleSession(session) {
     document.querySelector("#cash-book-nav").innerHTML = "";
     authScreen.classList.remove("hidden");
     appShell.classList.add("hidden");
+    setDataSyncStatus("");
     return;
   }
   authScreen.classList.add("hidden");
   appShell.classList.remove("hidden");
   pageContent.innerHTML = '<div class="card empty-state">Memuat data kas...</div>';
+  setDataSyncStatus("Memeriksa akun...");
   try {
     const { data: profile, error } = await state.client
       .from("profiles")
@@ -372,6 +543,7 @@ async function handleSession(session) {
       .eq("id", session.user.id)
       .single();
     if (error) throw error;
+    if (loadId !== state.sessionLoadId) return;
     if (!profile.is_active) {
       const { error: signOutError } = await state.client.auth.signOut();
       if (signOutError) throw signOutError;
@@ -379,21 +551,28 @@ async function handleSession(session) {
       return;
     }
     state.profile = profile;
+    state.balanceVisible = readBalanceVisibility(session.user.id);
     const lastLocation = readLastLocation(session.user.id);
     state.view = lastLocation?.view || "dashboard";
     state.selectedCashId = lastLocation?.selectedCashId || null;
     state.cashMonth = lastLocation?.cashMonth || null;
-    const [cashResult, categoryResult, transactionRows, debtResult, debtPaymentResult] = await Promise.all([
+    setDataSyncStatus("Memuat data terbaru...");
+    const [cashResult, categoryResult, transactionRows, debtResult, debtPaymentResult, userResult] = await Promise.all([
       state.client.from("cash_accounts").select("*").order("created_at"),
       state.client.from("categories").select("*").order("kind").order("name"),
       fetchAllTransactions(),
       fetchAllRows("debts", "created_at"),
       fetchAllRows("debt_payments", "occurred_at"),
+      profile.role === "admin"
+        ? state.client.from("profiles").select("id,email,full_name,role,is_active,created_at").order("created_at")
+        : Promise.resolve({ data: [], error: null }),
     ]);
+    if (loadId !== state.sessionLoadId) return;
     if (cashResult.error) throw cashResult.error;
     if (categoryResult.error) throw categoryResult.error;
     if (debtResult.error) throw debtResult.error;
     if (debtPaymentResult.error) throw debtPaymentResult.error;
+    if (userResult.error) throw userResult.error;
     state.cashes = cashResult.data || [];
     if (state.selectedCashId && !cashById(state.selectedCashId)) state.selectedCashId = null;
     if (state.view === "cash" && !state.selectedCashId) state.view = "dashboard";
@@ -401,23 +580,19 @@ async function handleSession(session) {
     state.transactions = transactionRows;
     state.debts = debtResult.data || [];
     state.debtPayments = debtPaymentResult.data || [];
-    if (profile.role === "admin") {
-      const { data, error: usersError } = await state.client
-        .from("profiles")
-        .select("id,email,full_name,role,is_active,created_at")
-        .order("created_at");
-      if (usersError) throw usersError;
-      state.users = data || [];
-    } else {
-      state.users = [];
-    }
+    state.users = userResult.data || [];
     state.view = ["users"].includes(state.view) && profile.role !== "admin" ? "dashboard" : state.view;
     persistLastLocation();
     updateUserChrome();
     renderApp();
+    setDataSyncStatus("");
   } catch (error) {
-    pageContent.innerHTML = `<div class="card empty-state">Gagal memuat data: ${escapeHtml(error.message || "Kesalahan tidak diketahui")}</div>`;
-    notify(error.message || "Gagal memuat data Supabase.", true);
+    if (loadId !== state.sessionLoadId) return;
+    const networkUnavailable = isNetworkUnavailable(error);
+    const message = networkUnavailable ? offlineMessage() : error.message || "Gagal memuat data Supabase.";
+    pageContent.innerHTML = `<div class="card empty-state">${escapeHtml(message)}</div>`;
+    setDataSyncStatus(networkUnavailable ? "Tidak ada jaringan internet." : "Gagal memuat data", true);
+    notify(message, true);
   }
 }
 
@@ -558,7 +733,14 @@ function renderDashboard() {
 }
 
 function drawDashboardCharts() {
-  if (!window.Chart) return;
+  if (!window.Chart) {
+    ensureChart()
+      .then(() => {
+        if (state.view === "dashboard" && document.querySelector("#dashboard-chart")) drawDashboardCharts();
+      })
+      .catch((error) => notify(error.message, true));
+    return;
+  }
   const months = [];
   const now = new Date();
   for (let index = 5; index >= 0; index -= 1) {
@@ -677,6 +859,17 @@ function renderDebts() {
     ${renderGroup("payable", "Utang", "Uang yang kita pinjam dari orang lain.")}`;
 }
 
+function balanceVisibilityButton() {
+  const label = state.balanceVisible ? "Sembunyikan saldo akhir" : "Tampilkan saldo akhir";
+  const icon = state.balanceVisible
+    ? '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"></path><circle cx="12" cy="12" r="3"></circle>'
+    : '<path d="M3 7.5C5.1 5.3 8.2 4 12 4c6.5 0 10 8 10 8a17 17 0 0 1-3.1 4.1M6.2 6.2C3.5 8 2 12 2 12s3.5 8 10 8c1.7 0 3.2-.5 4.5-1.2"></path><path d="m3 3 18 18"></path>';
+  return `<button class="cash-balance-visibility" type="button" data-action="toggle-cash-balance"
+    aria-label="${label}" aria-pressed="${state.balanceVisible}" title="${label}">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${icon}</svg>
+  </button>`;
+}
+
 function renderCash() {
   const selectedCash = cashById(state.selectedCashId);
   const activeCashes = state.cashes.filter((cash) => cash.is_active);
@@ -694,8 +887,10 @@ function renderCash() {
 
   const monthKey = state.cashMonth || currentMonthKey();
   const monthTransactions = activeTransactions().filter((row) =>
-    row.cash_id === selectedCash.id && localDate(new Date(row.occurred_at)).startsWith(monthKey));
+    row.cash_id === selectedCash.id && localDate(new Date(row.occurred_at)).startsWith(monthKey))
+    .sort((left, right) => compareTransactionsChronologically(right, left));
   const visibleTransactions = monthTransactions.slice(0, state.cashRowLimit);
+  const runningBalances = cashRunningBalances(selectedCash.id);
   const [year, month] = monthKey.split("-").map(Number);
   const monthDate = new Date(year, month - 1, 1);
   const isCurrentMonth = monthKey >= currentMonthKey();
@@ -706,7 +901,10 @@ function renderCash() {
       <div class="cash-total-compact">Total saldo semua kas <strong>${money(overallBalance)}</strong><span>${activeCashes.length} kas aktif</span></div>
       <div class="cash-current-bar">
         <div><span class="cash-current-label">Buku kas dibuka</span><h2>Kas ${escapeHtml(selectedCash.name)}</h2></div>
-        <strong class="cash-current-balance">${money(cashBalance(selectedCash.id))}</strong>
+        <div class="cash-current-balance-group">
+          <strong class="cash-current-balance">${state.balanceVisible ? money(cashBalance(selectedCash.id)) : "••••••"}</strong>
+          ${balanceVisibilityButton()}
+        </div>
       </div>
     </section>
     <section class="cash-action-row" aria-label="Aksi transaksi">
@@ -729,6 +927,7 @@ function renderCash() {
         hideCash: true,
         rowPopup: true,
         withWeekday: true,
+        runningBalances,
       })}
       <div class="cash-load-more-row">
         <span>Menampilkan ${visibleTransactions.length} dari ${monthTransactions.length} transaksi</span>
@@ -795,7 +994,8 @@ function renderCategories() {
           <div class="category-symbol ${kind === "expense" ? "expense" : ""}">${kind === "income" ? "↙" : "↗"}</div>
           <div class="category-copy"><strong>${escapeHtml(item.name)}</strong><small>${item.is_active ? "Aktif" : "Diarsipkan"}</small></div>
           ${admin ? `<button class="icon-button" data-action="edit-category" data-id="${item.id}" aria-label="Ubah kategori">Ubah</button>
-            <button class="icon-button" data-action="toggle-category" data-id="${item.id}">${item.is_active ? "Arsip" : "Aktifkan"}</button>` : ""}
+            <button class="icon-button" data-action="toggle-category" data-id="${item.id}">${item.is_active ? "Arsip" : "Aktifkan"}</button>
+            <button class="icon-button danger-text" data-action="delete-category" data-id="${item.id}">Hapus</button>` : ""}
         </article>`).join("")}</div>` : '<div class="card empty-state">Belum ada kategori.</div>'}
     </section>`;
   pageContent.innerHTML = `<div class="page-heading"><div><h2>Kategori</h2><p>Kelola kategori kas masuk dan kas keluar.</p></div>
@@ -858,7 +1058,14 @@ function renderReports(formValues) {
 }
 
 function drawReportCharts(rows) {
-  if (!window.Chart) return;
+  if (!window.Chart) {
+    ensureChart()
+      .then(() => {
+        if (state.view === "reports" && document.querySelector("#report-chart")) drawReportCharts(rows);
+      })
+      .catch((error) => notify(error.message, true));
+    return;
+  }
   state.charts.push(new Chart(document.querySelector("#report-chart"), {
     type: "bar",
     data: {
@@ -928,7 +1135,7 @@ function renderUsers() {
 }
 
 function transactionTable(rows, editable, wrap = false, options = {}) {
-  const { hideCash = false, rowPopup = false, withWeekday = false } = options;
+  const { hideCash = false, rowPopup = false, withWeekday = false, runningBalances = null } = options;
   const columnCount = 6 - Number(hideCash) + Number(editable && !rowPopup);
   const body = rows.length ? rows.map((row) => {
     const cash = cashById(row.cash_id);
@@ -944,19 +1151,23 @@ function transactionTable(rows, editable, wrap = false, options = {}) {
       : `${!transfer ? `<button class="icon-button" data-action="edit-transaction" data-id="${row.id}">Ubah</button>` : ""}
         <button class="icon-button" data-action="void-transaction" data-id="${row.id}">Batalkan</button>`;
     const rowInteractive = editable && rowPopup;
-    return `<tr class="${rowInteractive ? "transaction-row-clickable" : ""}"
+    const rowKindClass = transfer ? "transfer" : row.kind;
+    return `<tr class="transaction-row-${rowKindClass}${rowInteractive ? " transaction-row-clickable" : ""}"
       ${rowInteractive ? `data-action="transaction-row-actions" data-id="${row.id}" tabindex="0" aria-haspopup="dialog" aria-label="Buka aksi transaksi"` : ""}>
-      <td>${formatDateTime(row.occurred_at, withWeekday)}</td>
-      <td><span class="kind-badge ${transfer ? "transfer" : row.kind}">${label}</span></td>
-      <td>${escapeHtml(category?.name || (transfer ? "Antar kas" : "Kategori diarsipkan"))}</td>
-      ${hideCash ? "" : `<td><strong>${escapeHtml(cash?.name || "Kas diarsipkan")}</strong></td>`}
-      <td>${escapeHtml(row.note || "-")}${owner ? `<small class="muted" style="display:block;margin-top:3px">${escapeHtml(owner.full_name || owner.email)}</small>` : ""}</td>
-      <td class="amount ${amountClass}">${money(row.amount)}</td>
-      ${editable && !rowPopup ? `<td><div class="row-actions">${rowActions}</div></td>` : ""}
+      <td data-label="Tanggal">${formatDate(row.occurred_at, withWeekday)}<small class="transaction-time">${formatTime(row.occurred_at)}</small></td>
+      <td data-label="Jenis"><span class="kind-badge ${transfer ? "transfer" : row.kind}">${label}</span></td>
+      <td data-label="Kategori">${escapeHtml(category?.name || (transfer ? "Antar kas" : "Kategori diarsipkan"))}</td>
+      ${hideCash ? "" : `<td data-label="Kas"><strong>${escapeHtml(cash?.name || "Kas diarsipkan")}</strong></td>`}
+      <td data-label="Catatan / pencatat">${escapeHtml(row.note || "-")}${owner ? `<small class="muted" style="display:block;margin-top:3px">${escapeHtml(owner.full_name || owner.email)}</small>` : ""}</td>
+      <td data-label="${runningBalances ? "Jumlah / saldo" : "Jumlah"}" class="amount ${amountClass}">
+        ${money(row.amount)}
+        ${runningBalances ? `<small class="running-balance">Saldo ${money(runningBalances.get(row.id))}</small>` : ""}
+      </td>
+      ${editable && !rowPopup ? `<td data-label="Aksi"><div class="row-actions">${rowActions}</div></td>` : ""}
     </tr>`;
   }).join("") : `<tr><td colspan="${columnCount}" class="empty-state">Belum ada transaksi pada filter ini.</td></tr>`;
-  const table = `<div class="table-wrap" ${wrap ? 'id="transaction-table-wrap"' : ""}><table>
-    <thead><tr><th>Tanggal &amp; jam</th><th>Jenis</th><th>Kategori</th>${hideCash ? "" : "<th>Kas</th>"}<th>Catatan / pencatat</th><th>Jumlah</th>${editable && !rowPopup ? "<th>Aksi</th>" : ""}</tr></thead>
+  const table = `<div class="table-wrap" ${wrap ? 'id="transaction-table-wrap"' : ""}><table class="transaction-table${hideCash ? " cash-history-table" : ""}">
+    <thead><tr><th>Tanggal &amp; jam</th><th>Jenis</th><th>Kategori</th>${hideCash ? "" : "<th>Kas</th>"}<th>Catatan / pencatat</th><th>${runningBalances ? "Jumlah / saldo" : "Jumlah"}</th>${editable && !rowPopup ? "<th>Aksi</th>" : ""}</tr></thead>
     <tbody>${body}</tbody></table></div>`;
   return table;
 }
@@ -973,9 +1184,11 @@ function openTransactionActionsDialog(id) {
       : row.kind === "transfer_in" ? "Transfer masuk" : "Transfer keluar";
   const actions = debtLinked
     ? '<p class="transaction-action-note">Transaksi ini terhubung ke utang/piutang. Kelola melalui menu Utang Piutang.</p>'
-    : `<div class="transaction-action-buttons">
+    : `<p class="transaction-action-note">Batalkan menyimpan jejak audit. Hapus permanen tidak dapat dipulihkan${transfer ? " dan menghapus kedua sisi transfer" : ""}.</p>
+      <div class="transaction-action-buttons">
         ${!transfer ? `<button class="button outline" type="button" data-dialog-action="edit-transaction" data-id="${row.id}">Ubah</button>` : ""}
         <button class="button danger" type="button" data-dialog-action="void-transaction" data-id="${row.id}">Batalkan</button>
+      <button class="button danger permanent-delete-button" type="button" data-dialog-action="delete-transaction" data-id="${row.id}">Hapus permanen</button>
       </div>`;
   dialogContent.innerHTML = `
     <div class="dialog-content">
@@ -1121,8 +1334,7 @@ async function loadCashImportFile(file) {
   if (file.size > 20 * 1024 * 1024) throw new Error("Ukuran file maksimal 20 MB.");
   status.textContent = "Membaca workbook dan mencari sheet buku kas...";
 
-  const XLSX = window.XLSX;
-  if (!XLSX) throw new Error("Library Excel belum termuat. Periksa koneksi internet, lalu coba lagi.");
+  const XLSX = await ensureXlsx();
   const workbook = XLSX.read(await file.arrayBuffer(), { cellDates: false });
   const sheets = workbook.SheetNames.map((name) => {
     const values = XLSX.utils.sheet_to_json(workbook.Sheets[name], {
@@ -1428,6 +1640,40 @@ function openCategoryDialog(id, requestedKind = "income") {
   dialog.showModal();
 }
 
+function openDeleteCategoryDialog(id) {
+  if (state.profile.role !== "admin") return notify("Hanya admin yang dapat menghapus kategori.", true);
+  const category = categoryById(id);
+  if (!category) return notify("Kategori tidak ditemukan.", true);
+  const transactionCount = state.transactions.filter((row) => row.category_id === id).length;
+  const debtCount = state.debts.filter((debt) => debt.category_id === id).length;
+  const paymentCount = state.debtPayments.filter((payment) => payment.category_id === id).length;
+  const linkedCount = transactionCount + debtCount + paymentCount;
+  const replacements = state.categories.filter((item) =>
+    item.id !== id && item.kind === category.kind && item.is_active);
+  const replacementRequired = linkedCount > 0;
+  const canDelete = !replacementRequired || replacements.length > 0;
+  dialogContent.innerHTML = `
+    <div class="dialog-content">
+      ${dialogHeader("Hapus kategori", `Kategori ${escapeHtml(category.name)} akan dihapus.`)}
+      ${replacementRequired
+        ? `<p class="transaction-action-note">Kategori ini dipakai oleh ${transactionCount} transaksi, ${debtCount} utang/piutang, dan ${paymentCount} cicilan. Data tetap tersimpan; pilih kategori aktif pengganti dengan jenis yang sama.</p>
+          <form class="dialog-form" data-form="delete-category" data-id="${category.id}">
+            <label>Pindahkan ke kategori<select name="replacement_category_id" required ${canDelete ? "" : "disabled"}>
+              ${options(replacements, null, "Pilih kategori pengganti")}
+            </select></label>
+            ${canDelete ? "" : '<p class="message error">Buat kategori aktif sejenis terlebih dahulu agar transaksi terkait tetap tersimpan.</p>'}
+            <div class="dialog-actions"><button class="button outline" type="button" data-close-dialog>Batal</button>
+              <button class="button danger" type="submit" ${canDelete ? "" : "disabled"}>Pindahkan &amp; hapus</button></div>
+          </form>`
+        : `<p class="transaction-action-note">Kategori ini belum dipakai transaksi, utang, atau cicilan. Penghapusan tidak bisa dibatalkan.</p>
+          <form class="dialog-form" data-form="delete-category" data-id="${category.id}">
+            <div class="dialog-actions"><button class="button outline" type="button" data-close-dialog>Batal</button>
+              <button class="button danger" type="submit">Hapus kategori</button></div>
+          </form>`}
+    </div>`;
+  dialog.showModal();
+}
+
 function openCategoryImportDialog() {
   if (state.profile.role !== "admin") return notify("Hanya admin yang dapat mengimpor kategori.", true);
   dialogContent.innerHTML = `
@@ -1456,6 +1702,7 @@ function openInviteDialog() {
 }
 
 async function handleDialogSubmit(form) {
+  if (!requireNetwork()) return;
   const submit = form.querySelector('[type="submit"]');
   submit.disabled = true;
   const values = new FormData(form);
@@ -1590,6 +1837,15 @@ async function handleDialogSubmit(form) {
       if (error) throw error;
       notify("Kategori berhasil disimpan.");
     }
+    if (form.dataset.form === "delete-category") {
+      if (state.profile.role !== "admin") throw new Error("Hanya admin yang dapat menghapus kategori.");
+      const { data: result, error } = await state.client.rpc("delete_category_with_reassignment", {
+        p_category_id: form.dataset.id,
+        p_replacement_category_id: data.replacement_category_id || null,
+      });
+      if (error) throw error;
+      notify(`Kategori dihapus; ${Number(result.moved_transactions || 0)} transaksi dan ${Number(result.moved_debts || 0) + Number(result.moved_payments || 0)} catatan utang/cicilan dipindahkan.`);
+    }
     if (form.dataset.form === "category-import") {
       if (state.profile.role !== "admin") throw new Error("Hanya admin yang dapat mengimpor kategori.");
       if (!["income", "expense"].includes(data.kind)) throw new Error("Jenis kategori tidak valid.");
@@ -1634,6 +1890,7 @@ async function handleDialogSubmit(form) {
 }
 
 async function voidTransaction(id) {
+  if (!requireNetwork()) return;
   const row = state.transactions.find((item) => item.id === id);
   if (!row) return;
   const description = row.transfer_id ? "Kedua sisi transfer akan dibatalkan." : "Transaksi dibatalkan dan tidak lagi dihitung dalam saldo/laporan.";
@@ -1644,7 +1901,29 @@ async function voidTransaction(id) {
   await handleSession(state.session);
 }
 
+async function deleteTransaction(id) {
+  if (!requireNetwork()) return;
+  const row = state.transactions.find((item) => item.id === id);
+  if (!row) throw new Error("Transaksi tidak ditemukan.");
+  if (state.debts.some((debt) => debt.transaction_id === id) ||
+      state.debtPayments.some((payment) => payment.transaction_id === id)) {
+    throw new Error("Transaksi utang/piutang hanya dapat dikelola dari menu Utang Piutang.");
+  }
+  const isTransfer = Boolean(row.transfer_id);
+  const warning = isTransfer
+    ? "Kedua sisi transfer akan dihapus permanen dari buku kas."
+    : "Transaksi ini akan dihapus permanen dan tidak dapat dipulihkan.";
+  if (!window.confirm(`${warning}\nLanjutkan?`)) return;
+  const { error } = await state.client.rpc("delete_cash_transaction", {
+    target_transaction_id: id,
+  });
+  if (error) throw error;
+  notify(isTransfer ? "Kedua sisi transfer berhasil dihapus." : "Transaksi berhasil dihapus.");
+  await handleSession(state.session);
+}
+
 async function toggleCash(id) {
+  if (!requireNetwork()) return;
   const cash = cashById(id);
   const next = !cash.is_active;
   if (!window.confirm(`${next ? "Aktifkan" : "Arsipkan"} kas "${cash.name}"?`)) return;
@@ -1655,6 +1934,7 @@ async function toggleCash(id) {
 }
 
 async function toggleCategory(id) {
+  if (!requireNetwork()) return;
   const category = categoryById(id);
   const next = !category.is_active;
   if (!window.confirm(`${next ? "Aktifkan" : "Arsipkan"} kategori "${category.name}"?`)) return;
@@ -1664,7 +1944,7 @@ async function toggleCategory(id) {
   await handleSession(state.session);
 }
 
-function exportReport(format) {
+async function exportReport(format) {
   const rows = state.reportRows || [];
   if (!rows.length) return notify("Tidak ada transaksi untuk diekspor.", true);
   const filters = state.reportFilters || {};
@@ -1679,13 +1959,13 @@ function exportReport(format) {
   }));
   const filename = `laporan-nalis-${filters.from || "semua"}-${filters.to || "semua"}`;
   if (format === "xlsx") {
-    if (!window.XLSX) return notify("Library Excel belum termuat. Periksa koneksi internet.", true);
+    await ensureXlsx();
     const workbook = window.XLSX.utils.book_new();
     const worksheet = window.XLSX.utils.json_to_sheet(data);
     window.XLSX.utils.book_append_sheet(workbook, worksheet, "NaLis");
     window.XLSX.writeFile(workbook, `${filename}.xlsx`);
   } else {
-    if (!window.jspdf?.jsPDF) return notify("Library PDF belum termuat. Periksa koneksi internet.", true);
+    await ensurePdf();
     const pdf = new window.jspdf.jsPDF({ orientation: "landscape" });
     pdf.setFontSize(15);
     pdf.text(title, 14, 16);
@@ -1730,7 +2010,7 @@ function cashBalance(cashId) {
   if (!cash) return 0;
   return Number(cash.initial_balance) + activeTransactions()
     .filter((row) => row.cash_id === cashId)
-    .reduce((sum, row) => sum + (row.kind === "income" || row.kind === "transfer_in" ? Number(row.amount) : -Number(row.amount)), 0);
+    .reduce((sum, row) => sum + transactionBalanceDelta(row), 0);
 }
 
 function debtRemaining(debt) {
@@ -1743,6 +2023,31 @@ function debtRemaining(debt) {
 
 function total(rows) {
   return rows.reduce((sum, row) => sum + Number(row.amount), 0);
+}
+
+function cashRunningBalances(cashId) {
+  const cash = cashById(cashId);
+  if (!cash) return new Map();
+  const rows = activeTransactions()
+    .filter((row) => row.cash_id === cashId)
+    .sort(compareTransactionsChronologically);
+  const balances = new Map();
+  let balance = Number(cash.initial_balance);
+  rows.forEach((row) => {
+    balance += transactionBalanceDelta(row);
+    balances.set(row.id, balance);
+  });
+  return balances;
+}
+
+function compareTransactionsChronologically(left, right) {
+  return new Date(left.occurred_at) - new Date(right.occurred_at) ||
+    new Date(left.created_at || 0) - new Date(right.created_at || 0) ||
+    left.id.localeCompare(right.id);
+}
+
+function transactionBalanceDelta(row) {
+  return (row.kind === "income" || row.kind === "transfer_in" ? 1 : -1) * Number(row.amount);
 }
 
 function cashById(id) {
@@ -1830,9 +2135,19 @@ function localDateTime(value) {
   return `${localDate(date)}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-function formatDate(value) {
+function formatTime(value) {
   if (!value) return "-";
-  return new Intl.DateTimeFormat("id-ID", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(value));
+  return new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+}
+
+function formatDate(value, withWeekday = false) {
+  if (!value) return "-";
+  return new Intl.DateTimeFormat("id-ID", {
+    ...(withWeekday ? { weekday: "short" } : {}),
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(value));
 }
 
 function formatDateTime(value, withWeekday = false) {
@@ -1859,7 +2174,8 @@ function showAuthMessage(message, isError = false, isSuccess = false) {
 }
 
 function notify(message, isError = false) {
-  toast.textContent = message;
+  const networkError = !navigator.onLine || /failed to fetch|networkerror|load failed/i.test(message);
+  toast.textContent = isError && networkError ? offlineMessage() : message;
   toast.classList.toggle("error", isError);
   toast.classList.add("visible");
   window.clearTimeout(state.toastTimer);

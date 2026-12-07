@@ -8,24 +8,29 @@ Aplikasi buku kas berbasis web statis. Frontend dapat di-host di GitHub Pages; a
 - Peran admin, pencatat, dan viewer.
 - Banyak kas dengan saldo awal dan saldo berjalan.
 - Menu samping menampilkan Ringkasan lalu tiap buku kas sesuai urutan pendaftaran. Pada layar lebar ikon hamburger hanya terlihat saat menu disembunyikan.
-- Memilih buku kas menampilkan saldo kas terpilih dalam bar utama, total seluruh kas secara ringkas, dan aksi Masuk/Keluar/Transfer.
+- Memilih buku kas menampilkan saldo kas terpilih dalam bar ringkas, total seluruh kas, dan aksi Masuk/Keluar/Transfer. Saldo kas terpilih bisa disembunyikan atau ditampilkan dengan tombol mata; pilihan terakhir diingat per pengguna.
 - Riwayat buku kas menampilkan satu bulan, dapat diganti dengan tombol bulan sebelumnya/berikutnya, dan dimuat bertahap maksimal 30 baris setiap kali.
-- Kategori pemasukan dan pengeluaran yang bisa dikelola admin, termasuk impor beberapa nama sekaligus dengan satu baris per kategori.
+- Di ponsel, tabel transaksi tetap satu baris per transaksi tanpa geser horizontal; tanggal dan jam ditumpuk, kolom jenis disembunyikan, warna baris membedakan masuk/keluar/transfer, dan buku kas terpilih menampilkan saldo berjalan di bawah nominal.
+- Kategori pemasukan dan pengeluaran yang bisa dikelola admin, termasuk impor beberapa nama sekaligus dengan satu baris per kategori. Kategori yang digunakan dapat dihapus setelah catatan terkait dipindahkan ke kategori aktif sejenis.
 - Impor riwayat kas dari satu sheet Excel `.xlsx` ke kas yang sedang dibuka; pemeriksaan duplikasi mencegah sheet identik diimpor dua kali ke kas yang sama.
 - Utang dan piutang dengan pencatatan pokok serta cicilan ke mutasi kas; setiap pencatatan meminta kas dan kategori yang sesuai, dan mencatat pengguna yang membuatnya. Piutang menjadi kas keluar dan pelunasannya kas masuk; utang menjadi kas masuk dan pembayarannya kas keluar.
 - Pencatatan transaksi dengan waktu lokal saat ini sebagai nilai awal.
 - Nominal pada form ditampilkan dengan pemisah ribuan dan dua angka desimal.
 - Transfer antar kas tercatat sebagai transaksi berpasangan; pembatalan transfer membatalkan kedua sisinya.
+- Transaksi biasa dapat dibatalkan dengan jejak audit atau dihapus permanen. Menghapus transfer menghapus kedua sisinya; transaksi utang/piutang dikelola dari menu Utang Piutang.
 - Laporan berdasarkan tanggal, kas, dan kategori, beserta grafik dan ekspor Excel/PDF.
-- Bisa dipasang sebagai PWA; shell aplikasi tetap dapat dibuka offline, tetapi transaksi membutuhkan koneksi Supabase.
+- Bisa dipasang sebagai PWA; shell aplikasi tetap dapat dibuka offline, tetapi data kas dan semua perubahan membutuhkan koneksi Supabase.
 - Sesi login disimpan di browser dan diperbarui otomatis oleh Supabase.
+- Data kas tidak disimpan atau diantrekan secara lokal. Jika tidak ada jaringan, aplikasi menampilkan pemberitahuan dan perubahan tidak disimpan.
+- Selain sesi login, yang disimpan di browser hanya preferensi tampilan (saldo terlihat/tersembunyi dan halaman terakhir); nilai transaksi, kategori, dan saldo tidak disimpan lokal.
 - RLS aktif dan operasi sensitif dijalankan melalui fungsi database.
+- Library grafik, Excel, dan PDF dimuat saat fiturnya digunakan agar halaman awal lebih ringan.
 
 ## Menyiapkan Supabase
 
 1. Buat project di Supabase.
 2. Buka **SQL Editor**, lalu jalankan seluruh isi `supabase/schema.sql`.
-   Jika project sudah memakai skema versi sebelumnya, jalankan kembali file ini agar tabel dan fungsi terbaru (utang/piutang serta impor Excel) tersedia.
+   Jika project sudah memakai skema versi sebelumnya, jalankan kembali file ini agar fungsi hapus transaksi/kategori dan aturan pemindahan kategori terbaru tersedia.
 3. Di **Authentication → URL Configuration**, masukkan URL GitHub Pages sebagai Site URL setelah situs diterbitkan. Tambahkan URL lokal `http://127.0.0.1:8765/**` dan URL GitHub Pages (misalnya `https://USERNAME.github.io/NAMA-REPOSITORY/**`) ke Redirect URLs. Link konfirmasi pendaftaran kembali ke alamat aplikasi yang sedang dipakai.
 4. Aktifkan konfirmasi email sesuai kebijakan aplikasi. Pendaftaran mandiri tidak mendapat akses data sampai diaktifkan admin.
 5. Untuk membuat admin pertama: daftar akun lewat aplikasi, lalu jalankan perintah berikut di SQL Editor dengan UUID akun dari **Authentication → Users**:
@@ -78,5 +83,6 @@ File dibaca dan diproses di browser. Aplikasi hanya mengirim transaksi yang suda
 
 - Deploy melalui HTTPS (GitHub Pages sudah menggunakan HTTPS), lalu buka aplikasi di Chrome/Edge dan pilih **Pasang aplikasi**. Pada iPhone/iPad, gunakan menu Share → **Add to Home Screen**.
 - Service worker hanya menyimpan file shell aplikasi untuk mendukung pembukaan halaman saat offline. Data Supabase dan respons API tidak disimpan di cache service worker; pencatatan dan pemuatan data tetap memerlukan internet.
+- Data transaksi, saldo, dan kategori tidak disalin ke penyimpanan lokal. Saat offline, aplikasi memberi tahu pengguna; perubahan tidak disimpan atau dikirim belakangan secara otomatis.
 - Supabase Auth menyimpan sesi di penyimpanan lokal browser dan memperbarui token secara otomatis. Pengguna tetap login setelah menutup atau membuka ulang aplikasi, kecuali menekan **Keluar**, sesi dicabut, storage browser dibersihkan, atau kebijakan sesi Supabase mengakhirinya. Ini menjaga sesi tetap awet tanpa menjanjikan login permanen yang melewati kontrol keamanan.
 - Halaman terakhir yang dibuka dan buku kas terpilih disimpan per pengguna pada browser yang sama, lalu dipulihkan setelah aplikasi dibuka kembali.

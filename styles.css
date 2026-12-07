@@ -89,6 +89,8 @@ textarea { min-height: 82px; resize: vertical; }
 .topbar-actions { align-items: center; display: flex; gap: 18px; }
 .secure-label { color: #989fb0; font-size: 10px; }
 .secure-dot { background: #63bd94; border-radius: 50%; display: inline-block; height: 7px; margin-right: 5px; width: 7px; }
+.data-sync-status { color: #737f97; font-size: 10px; }
+.data-sync-status.error { color: var(--red); }
 .page-content { margin: 0 auto; max-width: 1450px; }
 .page-heading { align-items: center; display: flex; justify-content: space-between; margin: 0 0 17px; }
 .page-heading h2 { font: 700 15px Manrope, sans-serif; margin: 0; }
@@ -119,6 +121,7 @@ td strong { color: #283248; font-weight: 600; }
 .amount { font-weight: 700; white-space: nowrap; }
 .amount.income { color: var(--green); }
 .amount.expense { color: var(--red); }
+.running-balance { color: #788196; display: block; font-size: 9px; font-weight: 500; margin-top: 3px; white-space: normal; }
 .kind-badge, .role-badge { border-radius: 20px; display: inline-block; font-size: 9px; font-weight: 700; padding: 5px 8px; white-space: nowrap; }
 .kind-badge.income { background: #e8f6f0; color: #258d69; }
 .kind-badge.expense { background: #fff0f1; color: #ca5867; }
@@ -127,6 +130,9 @@ td strong { color: #283248; font-weight: 600; }
 .row-actions { display: flex; gap: 5px; }
 .icon-button { background: #fff; border: 1px solid #e9ebf1; border-radius: 7px; color: #6d768a; font-size: 10px; padding: 6px 8px; }
 .icon-button:hover { border-color: #c9c5ff; color: var(--purple); }
+.icon-button.danger-text { border-color: #f3d9de; color: #c94d5e; }
+.transaction-time { color: #8790a3; display: block; font-size: 10px; margin-top: 3px; white-space: nowrap; }
+.transaction-table { min-width: 620px; }
 .toolbar { align-items: end; display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
 .toolbar label { min-width: 130px; }
 .toolbar .button { min-height: 39px; }
@@ -136,10 +142,15 @@ td strong { color: #283248; font-weight: 600; }
 .cash-total-compact { align-items: baseline; color: #858da0; display: flex; flex-wrap: wrap; font-size: 10px; gap: 7px; margin-bottom: 8px; }
 .cash-total-compact strong { color: #59647a; font: 700 12px Manrope, sans-serif; }
 .cash-total-compact span { color: #a0a7b6; font-size: 9px; }
-.cash-current-bar { align-items: center; background: linear-gradient(110deg, #124cb5, #347be6); border-radius: 14px; box-shadow: 0 8px 22px #1459d926; color: #fff; display: flex; justify-content: space-between; min-height: 92px; padding: 18px 22px; }
+.cash-current-bar { align-items: center; background: linear-gradient(110deg, #124cb5, #347be6); border-radius: 14px; box-shadow: 0 8px 22px #1459d926; color: #fff; display: flex; justify-content: space-between; min-height: 62px; padding: 10px 16px; }
 .cash-current-label { color: #d3e2ff; display: block; font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .cash-current-bar h2 { font: 700 17px Manrope, sans-serif; margin: 6px 0 0; }
-.cash-current-balance { font: 700 22px Manrope, sans-serif; letter-spacing: -.03em; text-align: right; }
+.cash-current-balance-group { align-items: center; display: flex; flex: 0 0 auto; gap: 8px; }
+.cash-current-balance { font: 700 22px Manrope, sans-serif; letter-spacing: -.03em; text-align: right; white-space: nowrap; }
+.cash-balance-visibility { align-items: center; background: #ffffff20; border: 1px solid #ffffff50; border-radius: 8px; color: #fff; display: inline-flex; height: 32px; justify-content: center; padding: 0; width: 32px; }
+.cash-balance-visibility:hover { background: #ffffff35; }
+.cash-balance-visibility:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.cash-balance-visibility svg { fill: none; height: 18px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; width: 18px; }
 .cash-action-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 16px; }
 .button.cash-action { border: 0; color: #fff; min-width: 105px; }
 .button.cash-income { background: var(--green); }
@@ -228,6 +239,7 @@ td strong { color: #283248; font-weight: 600; }
 .transaction-action-summary p { color: #737d91; font-size: 11px; margin: 0; overflow-wrap: anywhere; }
 .transaction-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .transaction-action-note { background: #f8f9fc; border-radius: 8px; color: #737d91; font-size: 11px; line-height: 1.5; margin: 14px 0; padding: 11px; }
+.permanent-delete-button { background: #fff0f2; color: #a93e50; }
 .dialog-form { display: grid; gap: 13px; }
 .dialog-grid { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
 .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 7px; }
@@ -259,6 +271,7 @@ td strong { color: #283248; font-weight: 600; }
   .topbar h1 { font-size: 21px; }
   .topbar-heading { gap: 9px; }
   .topbar-actions { gap: 0; }
+  .data-sync-status { max-width: 130px; text-align: right; }
   .topbar-actions .button { min-height: 35px; padding: 0 10px; }
   .topbar-actions .button span { display: none; }
   .topbar-actions .install-button:not(.hidden) { font-size: 0; }
@@ -267,9 +280,10 @@ td strong { color: #283248; font-weight: 600; }
   .cash-grid, .category-grid { grid-template-columns: 1fr; }
   .debt-grid { grid-template-columns: 1fr; }
   .debt-header-actions { width: 100%; }
-  .cash-current-bar { min-height: 82px; padding: 15px 16px; }
+  .cash-current-bar { min-height: 55px; padding: 8px 12px; }
   .cash-current-bar h2 { font-size: 15px; }
   .cash-current-balance { font-size: 17px; }
+  .cash-balance-visibility { height: 30px; width: 30px; }
   .report-summary { grid-template-columns: repeat(2, 1fr); }
   .cash-month-panel { padding: 12px; }
   .cash-month-toolbar { align-items: flex-start; flex-direction: column; }
@@ -278,6 +292,26 @@ td strong { color: #283248; font-weight: 600; }
   .page-heading .button { white-space: nowrap; }
   .toolbar { align-items: stretch; }
   .toolbar label { flex: 1 1 42%; min-width: 0; }
+  .transaction-table { border-collapse: collapse; min-width: 0; table-layout: fixed; width: 100%; }
+  .transaction-table th, .transaction-table td { font-size: 9px; overflow-wrap: anywhere; padding: 7px 4px; vertical-align: top; }
+  .transaction-table th { font-size: 7px; letter-spacing: 0; padding: 7px 4px; }
+  .transaction-table th:nth-child(2), .transaction-table td[data-label="Jenis"] { display: none; }
+  .cash-history-table th:nth-child(1), .cash-history-table td[data-label="Tanggal"] { width: 22%; }
+  .cash-history-table th:nth-child(3), .cash-history-table td[data-label="Kategori"] { width: 20%; }
+  .cash-history-table th:nth-child(4), .cash-history-table td[data-label="Catatan / pencatat"] { width: 31%; }
+  .cash-history-table th:nth-child(5), .cash-history-table td[data-label="Jumlah / saldo"] { width: 27%; }
+  .transaction-table:not(.cash-history-table) th:nth-child(1), .transaction-table:not(.cash-history-table) td[data-label="Tanggal"] { width: 20%; }
+  .transaction-table:not(.cash-history-table) th:nth-child(3), .transaction-table:not(.cash-history-table) td[data-label="Kategori"] { width: 21%; }
+  .transaction-table:not(.cash-history-table) th:nth-child(4), .transaction-table:not(.cash-history-table) td[data-label="Kas"] { width: 15%; }
+  .transaction-table:not(.cash-history-table) th:nth-child(5), .transaction-table:not(.cash-history-table) td[data-label="Catatan / pencatat"] { width: 25%; }
+  .transaction-table:not(.cash-history-table) th:nth-child(6), .transaction-table:not(.cash-history-table) td[data-label="Jumlah"] { width: 19%; }
+  .transaction-table tbody tr.transaction-row-income { background: #e6f7ed; }
+  .transaction-table tbody tr.transaction-row-expense { background: #ffe8eb; }
+  .transaction-table tbody tr.transaction-row-transfer { background: #fff2c7; }
+  .transaction-table tbody tr.transaction-row-clickable:hover td { background: transparent; }
+  .transaction-table tbody td.empty-state { overflow-wrap: normal; text-align: center; }
+  .transaction-table tbody td.amount { font-size: 9px; white-space: normal; }
+  .transaction-table .transaction-time { margin-top: 2px; white-space: normal; }
 }
 @media (max-width: 420px) {
   .summary-grid { gap: 9px; }
