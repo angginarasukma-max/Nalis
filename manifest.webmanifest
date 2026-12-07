@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "NaLis — Buku Kas",
+  "short_name": "NaLis",
+  "description": "Aplikasi buku kas bersama untuk mencatat dan memantau arus kas.",
+  "lang": "id",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#1459d9",
+  "icons": [
+    {
+      "src": "./logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

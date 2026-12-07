@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1459d9" />
+    <title>NaLis — Buku Kas</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
+    <script src="config.js"></script>
+  </head>
+  <body>
+    <div id="auth-screen" class="auth-screen">
+      <section class="auth-card">
+        <div class="auth-brand">
+          <img class="brand-logo auth-logo" src="logo.svg" alt="Logo NS NaliS" />
+          <span class="brand-name">NaLis</span>
+        </div>
+        <p class="eyebrow">BUKU KAS DIGITAL</p>
+        <h1>Catatan kas, lebih tertata.</h1>
+        <p class="muted">Masuk untuk mengelola kas dan melihat laporan.</p>
+        <form id="auth-form" class="stack-form">
+          <label id="name-field" class="hidden">Nama
+            <input name="name" autocomplete="name" />
+          </label>
+          <label>Email
+            <input name="email" type="email" autocomplete="email" required />
+          </label>
+          <label>Password
+            <input name="password" type="password" autocomplete="current-password" minlength="6" required />
+          </label>
+          <button id="auth-submit" class="button primary full-width" type="submit">Masuk</button>
+        </form>
+        <button id="auth-mode-toggle" class="text-button" type="button">Belum punya akun? Daftar</button>
+        <button id="install-app-auth" class="button outline full-width install-button hidden" type="button">↓ Pasang aplikasi NaLis</button>
+        <p id="auth-message" class="message" role="status"></p>
+      </section>
+    </div>
+
+    <div id="app-shell" class="app-shell hidden">
+      <aside id="app-sidebar" class="sidebar">
+        <a class="brand" href="#" aria-label="NaLis — Buku Kas">
+          <img class="brand-logo small" src="logo.svg" alt="" />
+          <span><strong>NaLis</strong><small>Buku kas bersama</small></span>
+        </a>
+        <nav id="main-nav" class="main-nav" aria-label="Navigasi utama">
+          <button class="nav-link active" data-view="dashboard"><span>◫</span> Ringkasan</button>
+          <div id="cash-book-nav" class="cash-book-nav" aria-label="Buku kas"></div>
+          <button class="nav-link" data-view="transactions"><span>⇄</span> Transaksi</button>
+          <button class="nav-link" data-view="debts"><span>↔</span> Utang Piutang</button>
+          <button class="nav-link" data-view="manage-cashes"><span>▣</span> Kelola kas</button>
+          <button class="nav-link" data-view="categories"><span>☷</span> Kategori</button>
+          <button class="nav-link" data-view="reports"><span>▥</span> Laporan</button>
+          <button class="nav-link hidden" id="users-nav" data-view="users"><span>♙</span> Pengguna</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="user-summary">
+            <div class="avatar" id="user-avatar">?</div>
+            <div class="user-summary-copy">
+              <strong id="user-name">Pengguna</strong>
+              <small id="user-role">-</small>
+            </div>
+          </div>
+          <button id="sign-out" class="nav-link sign-out"><span>↪</span> Keluar</button>
+        </div>
+      </aside>
+      <button id="menu-backdrop" class="menu-backdrop" type="button" aria-label="Tutup menu"></button>
+
+      <main class="main-area">
+        <header class="topbar">
+          <div class="topbar-heading">
+            <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Buka menu" aria-controls="app-sidebar" aria-expanded="false">☰</button>
+            <div>
+              <p class="eyebrow" id="today-label"></p>
+              <h1 id="page-title">Ringkasan</h1>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <span class="secure-label"><span class="secure-dot"></span> Data tersimpan di Supabase</span>
+            <button id="install-app" class="button outline install-button hidden" type="button">↓ <span>Pasang aplikasi</span></button>
+          </div>
+        </header>
+        <div id="page-content" class="page-content" aria-live="polite"></div>
+      </main>
+    </div>
+
+    <dialog id="app-dialog" class="app-dialog">
+      <div id="dialog-content"></div>
+    </dialog>
+    <div id="toast" class="toast" role="status"></div>
+
+    <script type="module" src="app.js"></script>
+    <script>
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("./sw.js").catch((error) => {
+            console.error("PWA service worker registration failed:", error);
+          });
+        });
+      }
+    </script>
+  </body>
+</html>

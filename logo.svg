@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">Logo NaliS NS</title>
+  <defs>
+    <linearGradient id="blue" x1="10" y1="8" x2="86" y2="88" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2877ff"/>
+      <stop offset="1" stop-color="#0643bf"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="90" height="90" rx="25" fill="url(#blue)"/>
+  <text x="16" y="64" fill="#fff" font-family="Arial, sans-serif" font-size="43" font-weight="800" letter-spacing="-5">N</text>
+  <text x="48" y="64" fill="#a8ddff" font-family="Arial, sans-serif" font-size="43" font-weight="800" letter-spacing="-5">S</text>
+</svg>
