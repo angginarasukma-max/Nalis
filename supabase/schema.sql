@@ -3,11 +3,31 @@ create extension if not exists pgcrypto;
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   email text,
+  username text,
   full_name text not null default '',
   role text not null default 'viewer' check (role in ('admin', 'cashier', 'viewer')),
   is_active boolean not null default false,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint profiles_username_shape_check check (username is null or username ~ '^[a-z0-9._-]{3,32}$')
 );
+
+alter table public.profiles add column if not exists username text;
+alter table public.profiles drop constraint if exists profiles_username_shape_check;
+alter table public.profiles add constraint profiles_username_shape_check
+  check (username is null or username ~ '^[a-z0-9._-]{3,32}$');
+create unique index if not exists profiles_username_unique_idx
+  on public.profiles (lower(username)) where username is not null;
+
+create table if not exists public.app_settings (
+  id smallint primary key default 1 check (id = 1),
+  decimals_enabled boolean not null default false,
+  updated_by uuid references auth.users(id),
+  updated_at timestamptz not null default now()
+);
+
+insert into public.app_settings (id, decimals_enabled)
+values (1, false)
+on conflict (id) do nothing;
 
 create table if not exists public.cash_accounts (
   id uuid primary key default gen_random_uuid(),
@@ -170,9 +190,16 @@ security definer
 set search_path = public
 as $$
 begin
-  insert into public.profiles (id, email, full_name)
-  values (new.id, new.email, coalesce(new.raw_user_meta_data->>'full_name', ''))
-  on conflict (id) do update set email = excluded.email;
+  insert into public.profiles (id, email, username, full_name)
+  values (
+    new.id,
+    case when new.raw_user_meta_data->>'managed_username' = 'true' then null else new.email end,
+    nullif(new.raw_user_meta_data->>'username', ''),
+    coalesce(new.raw_user_meta_data->>'full_name', '')
+  )
+  on conflict (id) do update set
+    email = excluded.email,
+    username = coalesce(profiles.username, excluded.username);
   return new;
 end;
 $$;
@@ -911,6 +938,7 @@ end;
 $$;
 
 alter table public.profiles enable row level security;
+alter table public.app_settings enable row level security;
 alter table public.cash_accounts enable row level security;
 alter table public.categories enable row level security;
 alter table public.cash_transactions enable row level security;
@@ -922,6 +950,14 @@ alter table public.cash_import_transfer_links enable row level security;
 drop policy if exists "Members can read profiles" on public.profiles;
 create policy "Members can read profiles" on public.profiles
   for select to authenticated using (id = auth.uid() or public.current_app_role() = 'admin');
+
+drop policy if exists "Members can read app settings" on public.app_settings;
+create policy "Members can read app settings" on public.app_settings
+  for select to authenticated using (public.is_cash_member());
+drop policy if exists "Admins update app settings" on public.app_settings;
+create policy "Admins update app settings" on public.app_settings
+  for update to authenticated using (public.current_app_role() = 'admin')
+  with check (public.current_app_role() = 'admin');
 
 drop policy if exists "Members can read cash accounts" on public.cash_accounts;
 create policy "Members can read cash accounts" on public.cash_accounts
@@ -968,9 +1004,12 @@ create policy "Members can read debt payments" on public.debt_payments
   for select to authenticated using (public.is_cash_member());
 
 revoke all on public.debts, public.debt_payments from anon, authenticated;
+revoke all on public.app_settings from public, anon, authenticated;
 revoke all on public.cash_import_batches from public, anon, authenticated;
 revoke all on public.cash_import_transfer_links from public, anon, authenticated;
 grant select on public.profiles, public.cash_accounts, public.categories, public.cash_transactions, public.debts, public.debt_payments to authenticated;
+grant select on public.app_settings to authenticated;
+grant update on public.app_settings to authenticated;
 grant insert, update on public.cash_accounts, public.categories to authenticated;
 grant insert on public.cash_transactions to authenticated;
 revoke delete on public.cash_accounts, public.categories from anon, authenticated;
