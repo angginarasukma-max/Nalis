@@ -27,6 +27,7 @@ const viewTitles = {
   categories: "Kategori",
   reports: "Laporan",
   users: "Pengguna",
+  settings: "Pengaturan",
 };
 
 const state = {
@@ -48,6 +49,7 @@ const state = {
   toastTimer: null,
   sessionLoadId: 0,
   balanceVisible: false,
+  decimalsEnabled: false,
 };
 
 function clearStoredCashSnapshots() {
@@ -158,7 +160,6 @@ if (config.supabaseUrl && config.supabaseAnonKey) {
 } else {
   showAuthMessage("Isi URL project dan publishable/anon key Supabase di config.js terlebih dahulu.", true);
   document.querySelector("#auth-submit").disabled = true;
-  document.querySelector("#auth-mode-toggle").disabled = true;
 }
 
 window.addEventListener("offline", () => {
@@ -178,18 +179,6 @@ window.addEventListener("online", () => {
 
 if (!navigator.onLine) showAuthMessage(offlineMessage(), true);
 
-let signupMode = false;
-document.querySelector("#auth-mode-toggle").addEventListener("click", () => {
-  signupMode = !signupMode;
-  document.querySelector("#name-field").classList.toggle("hidden", !signupMode);
-  document.querySelector("#auth-submit").textContent = signupMode ? "Buat akun" : "Masuk";
-  document.querySelector("#auth-mode-toggle").textContent = signupMode
-    ? "Sudah punya akun? Masuk"
-    : "Belum punya akun? Daftar";
-  authForm.querySelector('[name="password"]').autocomplete = signupMode ? "new-password" : "current-password";
-  showAuthMessage("");
-});
-
 authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!navigator.onLine) {
@@ -197,29 +186,18 @@ authForm.addEventListener("submit", async (event) => {
     return;
   }
   const form = new FormData(authForm);
-  const email = String(form.get("email") || "").trim();
+  const login = String(form.get("login") || "").trim();
   const password = String(form.get("password") || "");
   const button = document.querySelector("#auth-submit");
   button.disabled = true;
-  showAuthMessage(signupMode ? "Membuat akun..." : "Memeriksa akun...");
+  showAuthMessage("Memeriksa akun...");
   try {
-    if (signupMode) {
-      const { error } = await state.client.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo: `${window.location.origin}${window.location.pathname}`,
-          data: { full_name: String(form.get("name") || "").trim() },
-        },
-      });
-      if (error) throw error;
-      showAuthMessage("Akun dibuat. Periksa email untuk konfirmasi sebelum masuk.", false, true);
-      authForm.reset();
-    } else {
-      const { error } = await state.client.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-      showAuthMessage("");
-    }
+    if (!login) throw new Error("Masukkan nama pengguna atau email.");
+    const normalizedLogin = login.toLowerCase();
+    const email = normalizedLogin.includes("@") ? normalizedLogin : `${normalizedLogin}@users.nalis.invalid`;
+    const { error } = await state.client.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    showAuthMessage("");
   } catch (error) {
     showAuthMessage(
       isNetworkUnavailable(error) ? offlineMessage() : error.message || "Tidak dapat memproses akun.",
@@ -376,35 +354,35 @@ dialog.addEventListener("input", (event) => {
   const input = event.target.closest("[data-currency-input]");
   if (!input) return;
   const cursor = input.selectionStart ?? input.value.length;
-  const integerEnd = currencyIntegerEnd(input.value);
-  const digitsBeforeCursor = input.value.slice(0, Math.min(cursor, integerEnd)).replace(/\D/g, "").length;
+  const beforeCursor = input.value.slice(0, cursor);
+  const digitsBeforeCursor = beforeCursor.replace(/\D/g, "").length;
+  const decimalDigitsBeforeCursor = state.decimalsEnabled && beforeCursor.includes(",")
+    ? beforeCursor.slice(beforeCursor.indexOf(",") + 1).replace(/\D/g, "").length
+    : null;
   input.value = formatCurrencyInput(input.value);
-  const nextCursor = positionAfterDigits(input.value, digitsBeforeCursor);
+  const nextCursor = decimalDigitsBeforeCursor === null
+    ? positionAfterDigits(input.value, digitsBeforeCursor)
+    : input.value.indexOf(",") + 1 + decimalDigitsBeforeCursor;
   input.setSelectionRange(nextCursor, nextCursor);
-});
-
-dialog.addEventListener("keydown", (event) => {
-  const input = event.target.closest("[data-currency-input]");
-  if (!input || !input.value.includes(",")) return;
-  const integerEnd = currencyIntegerEnd(input.value);
-  if (event.key === "End" || (event.key === "ArrowRight" && input.selectionStart === integerEnd)) {
-    event.preventDefault();
-    input.setSelectionRange(integerEnd, integerEnd);
-  }
 });
 
 dialog.addEventListener("focusin", (event) => {
   const input = event.target.closest("[data-currency-input]");
-  if (!input || !input.value.includes(",")) return;
-  const position = currencyIntegerEnd(input.value);
-  input.setSelectionRange(position, position);
+  if (!input || !state.decimalsEnabled || !input.value.endsWith(",00")) return;
+  input.value = input.value.slice(0, -3);
+  input.setSelectionRange(input.value.length, input.value.length);
 });
 
-dialog.addEventListener("click", (event) => {
+dialog.addEventListener("focusout", (event) => {
   const input = event.target.closest("[data-currency-input]");
-  if (!input || !input.value.includes(",")) return;
-  const position = currencyIntegerEnd(input.value);
-  if (input.selectionStart > position) input.setSelectionRange(position, position);
+  if (!input || !state.decimalsEnabled || !input.value.trim()) return;
+  const text = input.value;
+  if (!text.includes(",")) {
+    input.value = `${formatCurrencyInput(text)},00`;
+    return;
+  }
+  const [whole, fraction = ""] = text.split(",", 2);
+  input.value = formatCurrencyInput(`${whole},${fraction.padEnd(2, "0").slice(0, 2)}`);
 });
 
 dialog.addEventListener("change", async (event) => {
@@ -482,9 +460,11 @@ pageContent.addEventListener("click", async (event) => {
     if (action === "add-category") openCategoryDialog(null, button.dataset.kind);
     if (action === "edit-category") openCategoryDialog(id);
     if (action === "toggle-category") await toggleCategory(id);
-    if (action === "invite-user") openInviteDialog();
+    if (action === "create-user") openCreateUserDialog();
     if (action === "export-xlsx") await exportReport("xlsx");
     if (action === "export-pdf") await exportReport("pdf");
+    if (action === "export-cash-xlsx") await exportCashBook("xlsx");
+    if (action === "export-cash-pdf") await exportCashBook("pdf");
     if (action === "delete-category") openDeleteCategoryDialog(id);
   } catch (error) {
     notify(error.message || "Aksi tidak dapat diselesaikan.", true);
@@ -503,6 +483,41 @@ pageContent.addEventListener("submit", (event) => {
   const form = event.target.closest("form[data-form='report-filter']");
   if (!form) return;
   event.preventDefault();
+  renderReports(new FormData(form));
+});
+
+pageContent.addEventListener("change", async (event) => {
+  const settingsForm = event.target.closest("form[data-form='app-settings']");
+  if (settingsForm && event.target.name === "decimals_enabled") {
+    if (state.profile?.role !== "admin") {
+      event.target.checked = state.decimalsEnabled;
+      return notify("Hanya admin yang dapat mengubah pengaturan bersama.", true);
+    }
+    if (!requireNetwork()) {
+      event.target.checked = state.decimalsEnabled;
+      return;
+    }
+    const enabled = event.target.checked;
+    event.target.disabled = true;
+    try {
+      const { data: savedSetting, error } = await state.client.from("app_settings").update({
+        decimals_enabled: enabled,
+        updated_by: state.session.user.id,
+        updated_at: new Date().toISOString(),
+      }).eq("id", 1).select("decimals_enabled").single();
+      if (error) throw error;
+      state.decimalsEnabled = savedSetting.decimals_enabled;
+      notify(state.decimalsEnabled ? "Angka desimal diaktifkan untuk semua pengguna." : "Angka desimal dinonaktifkan untuk semua pengguna.");
+    } catch (error) {
+      event.target.checked = state.decimalsEnabled;
+      notify(error.message || "Pengaturan tidak berhasil disimpan.", true);
+    } finally {
+      event.target.disabled = false;
+    }
+    return;
+  }
+  const form = event.target.closest("form[data-form='report-filter']");
+  if (!form || !event.target.matches('input[type="date"], select')) return;
   renderReports(new FormData(form));
 });
 
@@ -551,7 +566,7 @@ async function handleSession(session) {
   try {
     const { data: profile, error } = await state.client
       .from("profiles")
-      .select("id,email,full_name,role,is_active")
+      .select("id,email,username,full_name,role,is_active")
       .eq("id", session.user.id)
       .single();
     if (error) throw error;
@@ -559,7 +574,7 @@ async function handleSession(session) {
     if (!profile.is_active) {
       const { error: signOutError } = await state.client.auth.signOut();
       if (signOutError) throw signOutError;
-      showAuthMessage("Akun belum diaktifkan. Minta admin mengundang atau mengaktifkan akun ini.", true);
+      showAuthMessage("Akun belum diaktifkan. Minta admin mengaktifkannya.", true);
       return;
     }
     state.profile = profile;
@@ -569,15 +584,16 @@ async function handleSession(session) {
     state.selectedCashId = lastLocation?.selectedCashId || null;
     state.cashMonth = lastLocation?.cashMonth || null;
     setDataSyncStatus("Memuat data terbaru...");
-    const [cashResult, categoryResult, transactionRows, debtResult, debtPaymentResult, userResult] = await Promise.all([
+    const [cashResult, categoryResult, transactionRows, debtResult, debtPaymentResult, userResult, settingsResult] = await Promise.all([
       state.client.from("cash_accounts").select("*").order("created_at"),
       state.client.from("categories").select("*").order("kind").order("name"),
       fetchAllTransactions(),
       fetchAllRows("debts", "created_at"),
       fetchAllRows("debt_payments", "occurred_at"),
       profile.role === "admin"
-        ? state.client.from("profiles").select("id,email,full_name,role,is_active,created_at").order("created_at")
+        ? state.client.from("profiles").select("id,email,username,full_name,role,is_active,created_at").order("created_at")
         : Promise.resolve({ data: [], error: null }),
+      state.client.from("app_settings").select("decimals_enabled").eq("id", 1).single(),
     ]);
     if (loadId !== state.sessionLoadId) return;
     if (cashResult.error) throw cashResult.error;
@@ -585,6 +601,7 @@ async function handleSession(session) {
     if (debtResult.error) throw debtResult.error;
     if (debtPaymentResult.error) throw debtPaymentResult.error;
     if (userResult.error) throw userResult.error;
+    if (settingsResult.error) throw settingsResult.error;
     state.cashes = cashResult.data || [];
     if (state.selectedCashId && !cashById(state.selectedCashId)) state.selectedCashId = null;
     if (state.view === "cash" && !state.selectedCashId) state.view = "dashboard";
@@ -593,7 +610,8 @@ async function handleSession(session) {
     state.debts = debtResult.data || [];
     state.debtPayments = debtPaymentResult.data || [];
     state.users = userResult.data || [];
-    state.view = ["users"].includes(state.view) && profile.role !== "admin" ? "dashboard" : state.view;
+    state.decimalsEnabled = settingsResult.data.decimals_enabled;
+    state.view = ["users", "settings"].includes(state.view) && profile.role !== "admin" ? "dashboard" : state.view;
     persistLastLocation();
     updateUserChrome();
     renderApp();
@@ -641,11 +659,12 @@ async function fetchAllRows(table, orderColumn) {
 }
 
 function updateUserChrome() {
-  const name = state.profile.full_name || state.profile.email || "Pengguna";
+  const name = state.profile.full_name || state.profile.username || state.profile.email || "Pengguna";
   document.querySelector("#user-name").textContent = name;
   document.querySelector("#user-role").textContent = roleLabels[state.profile.role] || state.profile.role;
   document.querySelector("#user-avatar").textContent = name.slice(0, 1).toUpperCase();
   document.querySelector("#users-nav").classList.toggle("hidden", state.profile.role !== "admin");
+  document.querySelector("#settings-nav").classList.toggle("hidden", state.profile.role !== "admin");
   renderCashBookNav();
   document.querySelector("#today-label").textContent = new Intl.DateTimeFormat("id-ID", {
     weekday: "long", day: "numeric", month: "long", year: "numeric",
@@ -702,6 +721,7 @@ function renderApp() {
   else if (state.view === "categories") renderCategories();
   else if (state.view === "reports") renderReports();
   else if (state.view === "users" && state.profile.role === "admin") renderUsers();
+  else if (state.view === "settings" && state.profile.role === "admin") renderSettings();
   else {
     state.view = "dashboard";
     persistLastLocation();
@@ -939,6 +959,10 @@ function renderCash() {
           <button class="icon-button month-arrow" data-action="next-cash-month" aria-label="Bulan berikutnya" ${isCurrentMonth ? "disabled" : ""}>›</button>
         </div>
       </div>
+      <div class="cash-export-actions">
+        <button class="button secondary small" data-action="export-cash-xlsx">Ekspor Excel</button>
+        <button class="button outline small" data-action="export-cash-pdf">Ekspor PDF</button>
+      </div>
       ${transactionTable(visibleTransactions, canEdit, false, {
         hideCash: true,
         rowPopup: true,
@@ -1047,7 +1071,6 @@ function renderReports(formValues) {
       <label>Sampai tanggal<input name="to" type="date" value="${escapeHtml(filters.to)}" required /></label>
       <label>Kas<select name="cash">${cashFilterOptions(filters.cash)}</select></label>
       <label>Kategori<select name="category">${categoryFilterOptions(filters.category)}</select></label>
-      <button class="button outline" type="submit">Tampilkan</button>
       <button class="button secondary" type="button" data-action="export-xlsx">Ekspor Excel</button>
       <button class="button outline" type="button" data-action="export-pdf">Ekspor PDF</button>
     </form></div>
@@ -1117,15 +1140,15 @@ function drawReportCharts(rows) {
 
 function renderUsers() {
   pageContent.innerHTML = `
-    <div class="page-heading"><div><h2>Kelola pengguna</h2><p>Undang pengguna melalui email dan atur peran aksesnya.</p></div>
-      <button class="button primary" data-action="invite-user">＋ Undang pengguna</button>
+    <div class="page-heading"><div><h2>Kelola pengguna</h2><p>Buat akun dengan nama pengguna dan password. Sampaikan password kepada pengguna secara langsung.</p></div>
+      <button class="button primary" data-action="create-user">＋ Tambah pengguna</button>
     </div>
     <div class="card panel"><div class="table-wrap"><table>
-      <thead><tr><th>Nama</th><th>Email</th><th>Peran / aktivasi</th><th>Status</th><th>Bergabung</th></tr></thead>
+      <thead><tr><th>Nama</th><th>Nama pengguna / email</th><th>Peran / aktivasi</th><th>Status</th><th>Bergabung</th></tr></thead>
       <tbody>${state.users.map((user) => `<tr>
         <td><strong>${escapeHtml(user.full_name || "Belum mengatur nama")}</strong></td>
-        <td>${escapeHtml(user.email || "-")}</td>
-        <td><select class="inline-select" data-user-role="${user.id}" aria-label="Peran ${escapeHtml(user.email || "")}">
+        <td>${escapeHtml(user.username || user.email || "-")}</td>
+        <td><select class="inline-select" data-user-role="${user.id}" aria-label="Peran ${escapeHtml(user.username || user.email || "")}">
           ${!user.is_active ? '<option value="" selected disabled>Menunggu aktivasi</option>' : ""}
           ${["admin", "cashier", "viewer"].map((role) => `<option value="${role}" ${user.is_active && role === user.role ? "selected" : ""}>${roleLabels[role]}</option>`).join("")}
         </select></td>
@@ -1148,6 +1171,21 @@ function renderUsers() {
       await handleSession(state.session);
     });
   });
+}
+
+function renderSettings() {
+  pageContent.innerHTML = `
+    <div class="page-heading"><div><h2>Pengaturan</h2><p>Pengaturan ini berlaku bersama untuk semua pengguna.</p></div></div>
+    <section class="card panel settings-panel">
+      <h3>Format nominal</h3>
+      <form id="app-settings-form" data-form="app-settings">
+        <label class="checkbox-option">
+          <input name="decimals_enabled" type="checkbox" ${state.decimalsEnabled ? "checked" : ""} />
+          Gunakan dua angka desimal pada nominal dan input
+        </label>
+      </form>
+      <p class="muted">Jika nonaktif, nominal ditampilkan dalam rupiah bulat dan input tidak menambahkan ,00 otomatis. Nilai desimal yang sudah tersimpan tetap dipertahankan.</p>
+    </section>`;
 }
 
 function transactionTable(rows, editable, wrap = false, options = {}) {
@@ -1233,7 +1271,7 @@ function openTransactionDialog(mode, id) {
         <input type="hidden" name="cash_id" value="${escapeHtml(selectedCash.id)}" />
         <label>Kategori<select name="category_id" required>${options(activeCategories, existing?.category_id, "Pilih kategori")}</select></label>
         <div class="dialog-grid">
-          <label>Jumlah (Rp)<input name="amount" type="text" inputmode="numeric" autocomplete="off" data-currency-input value="${existing ? formatCurrencyInput(existing.amount) : ""}" required /></label>
+          <label>Jumlah (Rp)<input name="amount" type="text" inputmode="${state.decimalsEnabled ? "decimal" : "numeric"}" autocomplete="off" data-currency-input value="${existing ? formatCurrencyInput(existing.amount) : ""}" required /></label>
           <label>Tanggal &amp; jam<input name="occurred_at" type="datetime-local" value="${existing ? localDateTime(existing.occurred_at) : localDateTime(new Date())}" required /></label>
         </div>
         <label>Catatan (opsional)<textarea name="note" maxlength="500">${escapeHtml(existing?.note || "")}</textarea></label>
@@ -1255,7 +1293,7 @@ function openDebtDialog(direction) {
       ${dialogHeader(title, "Catat saja, atau pilih untuk menghubungkan pokok pinjaman ke mutasi kas.")}
       <form class="dialog-form" data-form="debt" data-direction="${direction}">
         <label>Nama orang<input name="person_name" maxlength="120" autocomplete="off" required /></label>
-        <label>Jumlah (Rp)<input name="amount" type="text" inputmode="numeric" autocomplete="off" data-currency-input required /></label>
+        <label>Jumlah (Rp)<input name="amount" type="text" inputmode="${state.decimalsEnabled ? "decimal" : "numeric"}" autocomplete="off" data-currency-input required /></label>
         <label class="checkbox-option"><input name="link_to_cash" type="checkbox" data-toggle-cash-link /> Hubungkan pokok ke kas</label>
         <div class="dialog-grid hidden" data-cash-link-fields>
           <label>Kas<select name="cash_id" disabled>${options(activeCashes, state.selectedCashId, "Pilih kas")}</select></label>
@@ -1283,7 +1321,7 @@ function openDebtPaymentDialog(id) {
     <div class="dialog-content">
       ${dialogHeader(action, `Sisa ${money(remaining)}. Pembayaran dapat dicatat saja atau dihubungkan ke mutasi kas.`)}
       <form class="dialog-form" data-form="debt-payment" data-id="${debt.id}">
-        <label>Jumlah cicilan (Rp)<input name="amount" type="text" inputmode="numeric" autocomplete="off" data-currency-input required /></label>
+        <label>Jumlah cicilan (Rp)<input name="amount" type="text" inputmode="${state.decimalsEnabled ? "decimal" : "numeric"}" autocomplete="off" data-currency-input required /></label>
         <label class="checkbox-option"><input name="link_to_cash" type="checkbox" data-toggle-cash-link /> Hubungkan pembayaran ke kas</label>
         <div class="dialog-grid hidden" data-cash-link-fields>
           <label>Kas<select name="cash_id" disabled>${options(activeCashes, state.selectedCashId, "Pilih kas")}</select></label>
@@ -1603,7 +1641,7 @@ function openTransferDialog() {
           <label>Ke kas<select name="destination_cash_id" required>${options(cashes, "", "Pilih kas tujuan")}</select></label>
         </div>
         <div class="dialog-grid">
-          <label>Jumlah (Rp)<input name="amount" type="text" inputmode="numeric" autocomplete="off" data-currency-input required /></label>
+          <label>Jumlah (Rp)<input name="amount" type="text" inputmode="${state.decimalsEnabled ? "decimal" : "numeric"}" autocomplete="off" data-currency-input required /></label>
           <label>Tanggal &amp; jam<input name="occurred_at" type="datetime-local" value="${localDateTime(new Date())}" required /></label>
         </div>
         <label>Catatan (opsional)<textarea name="note" maxlength="500"></textarea></label>
@@ -1620,7 +1658,7 @@ function openCashDialog(id) {
       ${dialogHeader(existing ? "Ubah kas" : "Tambah kas", "Saldo awal menjadi titik awal perhitungan saldo kas.")}
       <form class="dialog-form" data-form="cash" data-id="${existing?.id || ""}">
         <label>Nama kas<input name="name" maxlength="80" value="${escapeHtml(existing?.name || "")}" required /></label>
-        <label>Saldo awal (Rp)<input name="initial_balance" type="text" inputmode="numeric" autocomplete="off" data-currency-input value="${formatCurrencyInput(existing ? existing.initial_balance : 0)}" required /></label>
+        <label>Saldo awal (Rp)<input name="initial_balance" type="text" inputmode="${state.decimalsEnabled ? "decimal" : "numeric"}" autocomplete="off" data-currency-input value="${formatCurrencyInput(existing ? existing.initial_balance : 0)}" required /></label>
         <div class="dialog-actions"><button class="button outline" type="button" data-close-dialog>Batal</button><button class="button primary" type="submit">Simpan kas</button></div>
       </form>
     </div>`;
@@ -1690,14 +1728,16 @@ function openCategoryImportDialog() {
   dialog.showModal();
 }
 
-function openInviteDialog() {
+function openCreateUserDialog() {
   dialogContent.innerHTML = `
     <div class="dialog-content">
-      ${dialogHeader("Undang pengguna", "Undangan dikirim ke email. Pengguna baru otomatis mendapat peran Viewer.")}
-      <form class="dialog-form" data-form="invite">
-        <label>Email pengguna<input name="email" type="email" autocomplete="email" required /></label>
+      ${dialogHeader("Tambah pengguna", "Akun langsung aktif. Buat password sementara dan sampaikan secara pribadi kepada pengguna.")}
+      <form class="dialog-form" data-form="create-user">
+        <label>Nama lengkap<input name="full_name" maxlength="120" autocomplete="name" required /></label>
+        <label>Nama pengguna<input name="username" minlength="3" maxlength="32" pattern="[a-zA-Z0-9._-]+" autocomplete="username" required /><small class="muted">3–32 karakter: huruf, angka, titik, garis bawah, atau tanda hubung.</small></label>
+        <label>Password sementara<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required /><small class="muted">Minimal 8 karakter. Password dikelola aman oleh Supabase Auth.</small></label>
         <label>Peran awal<select name="role"><option value="viewer">Viewer — melihat laporan</option><option value="cashier">Pencatat — input dan koreksi transaksi</option><option value="admin">Admin — pengaturan dan pengguna</option></select></label>
-        <div class="dialog-actions"><button class="button outline" type="button" data-close-dialog>Batal</button><button class="button primary" type="submit">Kirim undangan</button></div>
+        <div class="dialog-actions"><button class="button outline" type="button" data-close-dialog>Batal</button><button class="button primary" type="submit">Buat akun</button></div>
       </form>
     </div>`;
   dialog.showModal();
@@ -1886,10 +1926,21 @@ async function handleDialogSubmit(form) {
       }
       notify(`${names.length} kategori diimpor${skipped ? `, ${skipped} duplikat dilewati` : ""}.`);
     }
-    if (form.dataset.form === "invite") {
-      const { error } = await state.client.functions.invoke("invite-user", { body: { email: data.email.trim(), role: data.role } });
+    if (form.dataset.form === "create-user") {
+      if (state.profile.role !== "admin") throw new Error("Hanya admin yang dapat membuat pengguna.");
+      const username = data.username.trim().toLowerCase();
+      if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new Error("Nama pengguna harus 3–32 karakter dan hanya memakai huruf, angka, titik, garis bawah, atau tanda hubung.");
+      if (data.password.length < 8 || data.password.length > 128) throw new Error("Password harus 8–128 karakter.");
+      const { error } = await state.client.functions.invoke("create-user", {
+        body: {
+          username,
+          full_name: data.full_name.trim(),
+          password: data.password,
+          role: data.role,
+        },
+      });
       if (error) throw error;
-      notify("Undangan berhasil dikirim.");
+      notify(`Akun ${username} berhasil dibuat. Sampaikan username dan password sementara kepada pengguna secara pribadi.`);
     }
     dialog.close();
     await handleSession(state.session);
@@ -1954,11 +2005,28 @@ async function toggleCategory(id) {
   await handleSession(state.session);
 }
 
+async function exportCashBook(format) {
+  const cash = cashById(state.selectedCashId);
+  if (!cash) return notify("Pilih buku kas yang ingin diekspor.", true);
+  const monthKey = state.cashMonth || currentMonthKey();
+  const rows = activeTransactions().filter((row) =>
+    row.cash_id === cash.id && localDate(new Date(row.occurred_at)).startsWith(monthKey));
+  const monthDate = new Date(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5, 7)) - 1, 1);
+  const monthLabel = new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric" }).format(monthDate);
+  const safeCashName = cash.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  await exportRows(format, rows, `Buku kas ${cash.name} — ${monthLabel}`, `buku-kas-${safeCashName}-${monthKey}`);
+}
+
 async function exportReport(format) {
   const rows = state.reportRows || [];
-  if (!rows.length) return notify("Tidak ada transaksi untuk diekspor.", true);
   const filters = state.reportFilters || {};
   const title = `Laporan NaLis ${filters.from || ""} - ${filters.to || ""}`;
+  const filename = `laporan-nalis-${filters.from || "semua"}-${filters.to || "semua"}`;
+  await exportRows(format, rows, title, filename);
+}
+
+async function exportRows(format, rows, title, filename) {
+  if (!rows.length) return notify("Tidak ada transaksi untuk diekspor.", true);
   const data = rows.map((row) => ({
     Tanggal: formatDateTime(row.occurred_at),
     Jenis: row.kind === "income" ? "Kas masuk" : row.kind === "expense" ? "Kas keluar" : row.kind === "transfer_in" ? "Transfer masuk" : "Transfer keluar",
@@ -1967,7 +2035,6 @@ async function exportReport(format) {
     Catatan: row.note || "",
     Jumlah: Number(row.amount),
   }));
-  const filename = `laporan-nalis-${filters.from || "semua"}-${filters.to || "semua"}`;
   if (format === "xlsx") {
     await ensureXlsx();
     const workbook = window.XLSX.utils.book_new();
@@ -1988,7 +2055,7 @@ async function exportReport(format) {
     });
     pdf.save(`${filename}.pdf`);
   }
-  notify(`Laporan ${format.toUpperCase()} berhasil dibuat.`);
+  notify(`Ekspor ${format.toUpperCase()} berhasil dibuat.`);
 }
 
 function cashFilterOptions(selected = "") {
@@ -2089,26 +2156,58 @@ function destroyCharts() {
 }
 
 function money(value) {
+  const amount = Number(value) || 0;
+  const hasFraction = !Number.isInteger(amount);
   return new Intl.NumberFormat("id-ID", {
-    style: "currency", currency: "IDR", maximumFractionDigits: 0,
-  }).format(Number(value) || 0);
+    style: "currency",
+    currency: "IDR",
+    minimumFractionDigits: state.decimalsEnabled ? 2 : 0,
+    maximumFractionDigits: state.decimalsEnabled || hasFraction ? 2 : 0,
+  }).format(amount);
 }
 
 function moneyWithCents(value) {
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency", currency: "IDR", minimumFractionDigits: 2, maximumFractionDigits: 2,
-  }).format(Number(value) || 0);
+  return money(value);
 }
 
 function formatCurrencyInput(value) {
-  const digits = String(value).split(",")[0].replace(/\D/g, "");
-  if (!digits) return "";
-  return `${new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 }).format(Number(digits))},00`;
+  let text = typeof value === "number"
+    ? (state.decimalsEnabled ? value.toFixed(2) : String(Math.trunc(value)))
+    : String(value ?? "").trim();
+  if (!text) return "";
+
+  let whole = text;
+  let fraction = "";
+  let hasDecimalSeparator = false;
+  if (state.decimalsEnabled) {
+    const commaIndex = text.indexOf(",");
+    const dotDecimal = commaIndex < 0 && /^\d+\.\d{1,2}$/.test(text);
+    if (commaIndex >= 0 || dotDecimal) {
+      hasDecimalSeparator = true;
+      const parts = commaIndex >= 0 ? text.split(",", 2) : text.split(".", 2);
+      whole = parts[0];
+      fraction = (parts[1] || "").replace(/\D/g, "").slice(0, 2);
+    }
+  } else {
+    whole = text.split(",")[0];
+  }
+  const digits = whole.replace(/\D/g, "");
+  const groupedWhole = digits
+    ? new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 }).format(Number(digits))
+    : "";
+  return hasDecimalSeparator ? `${groupedWhole},${fraction}` : groupedWhole;
 }
 
 function parseCurrencyInput(value) {
-  const digits = String(value).split(",")[0].replace(/\D/g, "");
-  return Number(digits);
+  const text = String(value ?? "").trim();
+  if (!state.decimalsEnabled) return Number(text.split(",")[0].replace(/\D/g, ""));
+  const commaIndex = text.indexOf(",");
+  const dotDecimal = commaIndex < 0 && /^\d+\.\d{1,2}$/.test(text);
+  if (commaIndex < 0 && !dotDecimal) return Number(text.replace(/\D/g, ""));
+  const [whole, fraction = ""] = commaIndex >= 0 ? text.split(",", 2) : text.split(".", 2);
+  const integerDigits = whole.replace(/\D/g, "") || "0";
+  const decimalDigits = fraction.replace(/\D/g, "").slice(0, 2);
+  return Number(decimalDigits ? `${integerDigits}.${decimalDigits}` : integerDigits);
 }
 
 function currencyIntegerEnd(value) {

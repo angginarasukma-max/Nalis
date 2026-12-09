@@ -29,6 +29,7 @@ button { cursor: pointer; }
 .auth-card { background: var(--surface); border: 1px solid #eef0f6; border-radius: 22px; box-shadow: var(--shadow); max-width: 430px; padding: 38px; width: 100%; }
 .auth-card h1 { font: 800 29px/1.2 Manrope, sans-serif; letter-spacing: -.04em; margin: 0 0 10px; }
 .auth-card > .muted { font-size: 14px; margin: 0 0 27px; }
+.auth-account-note { color: var(--muted); font-size: 11px; line-height: 1.5; margin: 14px 0 0; text-align: center; }
 .auth-brand { align-items: center; display: flex; gap: 12px; margin-bottom: 24px; }
 .brand-logo { display: block; height: 46px; width: 46px; }
 .brand-logo.small { height: 38px; width: 38px; }
@@ -180,6 +181,7 @@ td strong { color: #283248; font-weight: 600; }
 .cash-month-toolbar p { color: #9299a8; font-size: 10px; margin: 5px 0 0; }
 .cash-month-controls { align-items: center; display: flex; gap: 11px; }
 .cash-month-controls strong { color: #34415a; font-size: 11px; min-width: 105px; text-align: center; text-transform: capitalize; }
+.cash-export-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin: 0 0 10px; }
 .month-arrow { font-size: 19px; line-height: 1; min-height: 32px; min-width: 32px; padding: 2px; }
 .month-arrow:disabled { cursor: not-allowed; opacity: .4; }
 .cash-load-more-row { align-items: center; border-top: 1px solid #f0f2f6; color: #969eae; display: flex; font-size: 9px; justify-content: space-between; margin-top: 4px; padding-top: 12px; }
@@ -244,6 +246,8 @@ td strong { color: #283248; font-weight: 600; }
 .dialog-grid { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
 .checkbox-option { align-items: center; display: flex; gap: 9px; }
 .checkbox-option input { flex: 0 0 16px; height: 16px; margin: 0; min-height: 0; width: 16px; }
+.settings-panel h3 { font: 700 14px Manrope, sans-serif; margin: 0 0 14px; }
+.settings-panel > p { font-size: 11px; line-height: 1.5; margin: 12px 0 0; }
 .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 7px; }
 .toast { background: #263047; border-radius: 9px; bottom: 22px; color: #fff; font-size: 12px; opacity: 0; padding: 11px 15px; pointer-events: none; position: fixed; right: 23px; transform: translateY(8px); transition: .2s ease; z-index: 20; }
 .toast.visible { opacity: 1; transform: translateY(0); }

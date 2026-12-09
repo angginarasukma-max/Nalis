@@ -4,7 +4,7 @@ Aplikasi buku kas berbasis web statis. Frontend dapat di-host di GitHub Pages; a
 
 ## Fitur
 
-- Login dan pendaftaran email/password; akun baru menunggu aktivasi admin.
+- Login dengan nama pengguna atau email. Admin membuat akun nama pengguna dan password; password dikelola Supabase Auth dan tidak disimpan sebagai teks biasa di tabel aplikasi.
 - Peran admin, pencatat, dan viewer.
 - Banyak kas dengan saldo awal dan saldo berjalan.
 - Menu samping menampilkan Ringkasan lalu tiap buku kas sesuai urutan pendaftaran. Pada layar lebar ikon hamburger hanya terlihat saat menu disembunyikan.
@@ -15,10 +15,11 @@ Aplikasi buku kas berbasis web statis. Frontend dapat di-host di GitHub Pages; a
 - Impor riwayat kas dari satu sheet Excel `.xlsx` ke kas yang sedang dibuka; pemeriksaan duplikasi mencegah sheet identik diimpor dua kali ke kas yang sama.
 - Utang dan piutang dapat dicatat mandiri tanpa memengaruhi saldo kas. Pokok dan setiap cicilan dapat dihubungkan secara terpisah ke kas; jika dihubungkan, kas dan kategori yang sesuai wajib dipilih.
 - Pencatatan transaksi dengan waktu lokal saat ini sebagai nilai awal.
-- Nominal pada form ditampilkan dengan pemisah ribuan dan dua angka desimal.
+- Format rupiah bulat atau dua angka desimal dapat diatur bersama oleh admin melalui menu **Pengaturan**.
 - Transfer antar kas tercatat sebagai transaksi berpasangan; pembatalan transfer membatalkan kedua sisinya.
 - Transaksi biasa dapat diubah atau dihapus permanen. Menghapus transfer menghapus kedua sisinya; transaksi utang/piutang yang terhubung ke kas dikelola dari menu Utang Piutang.
-- Laporan berdasarkan tanggal, kas, dan kategori, beserta grafik dan ekspor Excel/PDF.
+- Laporan berdasarkan tanggal, kas, dan kategori, beserta grafik dan ekspor Excel/PDF. Filter tanggal dan pilihan lain langsung memperbarui laporan.
+- Buku kas yang sedang dibuka dapat diekspor ke Excel atau PDF untuk bulan yang dipilih.
 - Bisa dipasang sebagai PWA; shell aplikasi tetap dapat dibuka offline, tetapi data kas dan semua perubahan membutuhkan koneksi Supabase.
 - Sesi login disimpan di browser dan diperbarui otomatis oleh Supabase.
 - Data kas tidak disimpan atau diantrekan secara lokal. Jika tidak ada jaringan, aplikasi menampilkan pemberitahuan dan perubahan tidak disimpan.
@@ -30,10 +31,10 @@ Aplikasi buku kas berbasis web statis. Frontend dapat di-host di GitHub Pages; a
 
 1. Buat project di Supabase.
 2. Buka **SQL Editor**, lalu jalankan seluruh isi `supabase/schema.sql`.
-   Jika project sudah memakai skema versi sebelumnya, jalankan kembali file ini agar fungsi terbaru tersedia dan kas, kategori, serta transaksi penghubung untuk pokok/cicilan utang-piutang menjadi opsional.
-3. Di **Authentication → URL Configuration**, masukkan URL GitHub Pages sebagai Site URL setelah situs diterbitkan. Tambahkan URL lokal `http://127.0.0.1:8765/**` dan URL GitHub Pages (misalnya `https://USERNAME.github.io/NAMA-REPOSITORY/**`) ke Redirect URLs. Link konfirmasi pendaftaran kembali ke alamat aplikasi yang sedang dipakai.
-4. Aktifkan konfirmasi email sesuai kebijakan aplikasi. Pendaftaran mandiri tidak mendapat akses data sampai diaktifkan admin.
-5. Untuk membuat admin pertama: daftar akun lewat aplikasi, lalu jalankan perintah berikut di SQL Editor dengan UUID akun dari **Authentication → Users**:
+   Jika project sudah memakai skema versi sebelumnya, jalankan kembali file ini agar fungsi terbaru tersedia, catatan utang/piutang dapat berdiri sendiri, dan pengaturan format nominal bersama tersimpan.
+3. Di **Authentication → URL Configuration**, masukkan URL GitHub Pages sebagai Site URL setelah situs diterbitkan. Tambahkan URL lokal `http://127.0.0.1:8765/**` dan URL GitHub Pages (misalnya `https://USERNAME.github.io/NAMA-REPOSITORY/**`) ke Redirect URLs untuk akun email yang sudah ada.
+4. Di pengaturan provider Email, nonaktifkan pendaftaran publik (**Allow new users to sign up**) agar akun baru hanya dibuat admin.
+5. Untuk membuat admin pertama, tambahkan akun email/password dari **Authentication → Users → Add user**. Trigger skema membuat profilnya. Lalu jalankan perintah berikut di SQL Editor dengan UUID akun:
 
    ```sql
    update public.profiles
@@ -43,21 +44,20 @@ Aplikasi buku kas berbasis web statis. Frontend dapat di-host di GitHub Pages; a
 
 6. Salin **Project URL** dan **publishable key** (atau legacy `anon` key) dari **Project Settings → API** ke `config.js`. Kedua nilai ini memang digunakan frontend. Jangan pernah menaruh `service_role` key di file frontend.
 
-## Mengundang pengguna
+## Membuat pengguna
 
-Fitur undangan menggunakan Supabase Edge Function sehingga service-role key tidak pernah dikirim ke browser.
+Pembuatan pengguna memakai Supabase Edge Function sehingga service-role key tidak pernah dikirim ke browser. Akun dibuat dengan username dan password sementara; username dipetakan ke identitas internal Supabase Auth dan tidak memerlukan alamat email sungguhan.
 
 1. Deploy function:
 
    ```sh
-   supabase functions deploy invite-user
+   supabase functions deploy create-user
    ```
 
 2. Atur secret `SUPABASE_SERVICE_ROLE_KEY` untuk Edge Function melalui Supabase CLI atau Dashboard. URL dan anon key tersedia otomatis di lingkungan function Supabase.
-3. Pastikan SMTP/email provider Supabase sudah dikonfigurasi agar email undangan dapat terkirim.
-4. Admin dapat mengundang pengguna dan menentukan peran awal dari menu **Pengguna**.
+3. Admin dapat membuat akun dan menentukan peran dari menu **Pengguna**. Sampaikan username dan password sementara kepada pengguna secara pribadi.
 
-Jika Edge Function belum di-deploy, pendaftaran mandiri tetap dapat dipakai. Akun yang mendaftar menunggu aktivasi; admin dapat memilih peran di menu **Pengguna** untuk mengaktifkannya. Akun yang belum aktif tidak dapat membaca atau mengubah data kas.
+Password tidak disimpan di `profiles` atau tabel aplikasi lain; Supabase Auth mengelola kredensial tersebut. Pengguna lama yang login dengan email tetap dapat masuk.
 
 ## Deploy ke GitHub Pages
 

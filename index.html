@@ -21,18 +21,15 @@
         <h1>Catatan kas, lebih tertata.</h1>
         <p class="muted">Masuk untuk mengelola kas dan melihat laporan.</p>
         <form id="auth-form" class="stack-form">
-          <label id="name-field" class="hidden">Nama
-            <input name="name" autocomplete="name" />
-          </label>
-          <label>Email
-            <input name="email" type="email" autocomplete="email" required />
+          <label>Nama pengguna atau email
+            <input name="login" type="text" autocomplete="username" required />
           </label>
           <label>Password
             <input name="password" type="password" autocomplete="current-password" minlength="6" required />
           </label>
           <button id="auth-submit" class="button primary full-width" type="submit">Masuk</button>
         </form>
-        <button id="auth-mode-toggle" class="text-button" type="button">Belum punya akun? Daftar</button>
+        <p class="auth-account-note">Akun pengguna dibuat oleh admin. Hubungi admin jika belum memiliki akun.</p>
         <button id="install-app-auth" class="button outline full-width install-button hidden" type="button">↓ Pasang aplikasi NaLis</button>
         <p id="auth-message" class="message" role="status"></p>
       </section>
@@ -53,6 +50,7 @@
           <button class="nav-link" data-view="categories"><span>☷</span> Kategori</button>
           <button class="nav-link" data-view="reports"><span>▥</span> Laporan</button>
           <button class="nav-link hidden" id="users-nav" data-view="users"><span>♙</span> Pengguna</button>
+          <button class="nav-link hidden" id="settings-nav" data-view="settings"><span>⚙</span> Pengaturan</button>
         </nav>
         <div class="sidebar-bottom">
           <div class="user-summary">
