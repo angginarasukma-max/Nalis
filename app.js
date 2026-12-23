@@ -213,7 +213,7 @@ document.querySelector("#sign-out").addEventListener("click", async () => {
   if (error) notify(error.message, true);
 });
 
-document.querySelector("#main-nav").addEventListener("click", (event) => {
+document.querySelector("#main-nav").addEventListener("click", async (event) => {
   const cashButton = event.target.closest("[data-cash-book]");
   if (cashButton) {
     state.selectedCashId = cashButton.dataset.cashBook;
@@ -231,6 +231,17 @@ document.querySelector("#main-nav").addEventListener("click", (event) => {
   if (state.view === "transactions") state.selectedCashId = null;
   persistLastLocation();
   closeNavigation();
+  if (state.view === "debts" && navigator.onLine) {
+    pageContent.innerHTML = '<div class="card empty-state">Memuat utang piutang...</div>';
+    try {
+      await refreshDebtData();
+    } catch (error) {
+      const message = error.message || "Gagal memuat utang piutang.";
+      pageContent.innerHTML = `<div class="card empty-state">${escapeHtml(message)}</div>`;
+      notify(message, true);
+      return;
+    }
+  }
   renderApp();
 });
 
@@ -656,6 +667,15 @@ async function fetchAllRows(table, orderColumn) {
     if (!data || data.length < pageSize) break;
   }
   return rows;
+}
+
+async function refreshDebtData() {
+  const [debts, payments] = await Promise.all([
+    fetchAllRows("debts", "created_at"),
+    fetchAllRows("debt_payments", "occurred_at"),
+  ]);
+  state.debts = debts;
+  state.debtPayments = payments;
 }
 
 function updateUserChrome() {
